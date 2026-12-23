@@ -699,3 +699,24 @@ button:active:not(:disabled) { transform: scale(.97); }
 video::-webkit-media-controls-panel { background-image: linear-gradient(transparent, #000a); }
 .vrtoggle { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 10px; row-gap: 2px; }
 .vrtoggle .dim { grid-column: 2; }
+
+/* ---------------------------------------------------------------
+   Layout pass: alignment, header rhythm, settings text, bulk bar.
+   --------------------------------------------------------------- */
+.hrow { padding-inline: var(--gutter); scroll-padding-inline: var(--gutter); }
+.shead { padding-inline: var(--gutter); }
+.toolbar { min-height: 64px; }
+.toolbar h2, .collhead h2 { font-size: 20px; letter-spacing: -.01em; }
+.shead h2 { letter-spacing: -.01em; }
+.content { width: 100%; max-width: 1680px; margin-inline: auto; }
+.dur, .dim.sm, .toolbar .dim { font-variant-numeric: tabular-nums; }
+.panel p, .settings p { font-size: 14px; line-height: 1.5; color: var(--dim); }
+.panel h2, .settings .panel h2 { font-size: 15px; letter-spacing: 0; }
+.linkish { color: #b3a4ff; text-decoration: none; text-underline-offset: 3px; }
+@media (hover: hover) { .linkish:hover { color: #fff; text-decoration: underline; } }
+.panelfoot { margin-top: 10px; font-size: 13.5px; }
+@media (max-width: 640px) { .acts { flex-wrap: wrap; overflow: visible; } }
+.editbar { position: sticky; top: 64px; z-index: 4; background: rgba(22,22,29,.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: var(--shadow-2, 0 8px 24px #0006); border: 1px solid var(--line); }
+.editbar button, .bulkbtns button { min-height: 36px; padding: 6px 13px; font-size: 13.5px; border-radius: 99px; }
+.editbar .bulkbtns { gap: 6px; }
+.editbar .bulkbtns .rm:last-child { margin-left: auto; }

@@ -1384,7 +1384,7 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
   const poster = v ? thumb(v) : `/thumbs/${id}.jpg?v=${thumbAt.get(id) || 0}`; // the card's thumbnail is already cached, so the page is never black
   const dur = v?.duration || 0;
   const act = (p, m, b) => api(p, m, b).then(() => { loadV(); onChange(); });
-  const size = !v ? '' : v.size > 1e9 ? (v.size / 1e9).toFixed(1) + ' GB' : Math.round(v.size / 1e6) + ' MB';
+  const size = !v ? '' : v.size > 1e9 ? (v.size / 1e9).toFixed(1) + ' GB' : v.size >= 1e6 ? Math.round(v.size / 1e6) + ' MB' : Math.max(1, Math.round(v.size / 1e3)) + ' KB';
   let active = -1;
   marks.forEach((m, i) => { if (m.time <= t + 0.3) active = i; });
 
