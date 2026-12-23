@@ -134,6 +134,7 @@ const NAV = 'voomy-nav';
 const readNav = () => { try { return JSON.parse(sessionStorage.getItem(NAV)) || {}; } catch { return {}; } };
 
 function Library({ onLogout, justIn }) {
+  const drive = useDrive();
   const [saved] = useState(readNav);
   const [watchId, setWatchId] = useState(parseHash);
   const navigated = useRef(false);
@@ -171,6 +172,9 @@ function Library({ onLogout, justIn }) {
   const [seed, setSeed] = useState(daySeed);
   const [editMode, setEditMode] = useState(false); // playlist edit: multi-select + remove
   const [picked, setPicked] = useState([]);
+  const [bulk, setBulk] = useState(null); // which bulk dialog is open: 'tags' | 'performers' | 'collection' | 'delete'
+  const [bulkMsg, setBulkMsg] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [plModal, setPlModal] = useState(null); // 'new' | 'delete' | null
   const [sort, setSort] = useState(saved.sort || 'random');
   const [res, setRes] = useState({ key: null, items: [], total: 0 }); // the results, tagged with the query they answer
@@ -228,7 +232,7 @@ function Library({ onLogout, justIn }) {
   useEffect(() => { // a collection that no longer exists goes back to the grid of collections
     if (view === 'pl' && pl && playlistsLoaded && !playlists.some((p) => p.id === pl.id)) setPl(null);
   }, [view, pl, playlists]); // eslint-disable-line
-  useEffect(() => { setEditMode(false); setPicked([]); }, [view, pl?.id]);
+  useEffect(() => { setEditMode(false); setPicked([]); setBulkMsg(''); }, [view, pl?.id, performer]);
   useEffect(loadMeta, [loadMeta]);
   useEffect(() => { // tag counts follow the selection (and the Favorites tab)
     let alive = true;
@@ -257,6 +261,14 @@ function Library({ onLogout, justIn }) {
     setPlaylists(list); setPl(null); setPlModal(null);
   };
   const togglePick = (id) => setPicked((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
+  const allFav = picked.length > 0 && videos.filter((v) => picked.includes(v.id)).every((v) => v.favorite);
+  const applyBulk = async (body, done) => {
+    setBulkBusy(true); setBulk(null);
+    try { await api('/videos/bulk', 'POST', { ids: picked, ...body }); setBulkMsg(`${done} (${picked.length} video${picked.length === 1 ? '' : 's'})`); loadMeta(); load(); }
+    catch { setBulkMsg('Couldn’t save the changes. Try again.'); }
+    setBulkBusy(false);
+  };
+  const bulkFav = () => applyBulk({ favorite: !allFav }, allFav ? 'Removed from favorites' : 'Added to favorites');
   const removePicked = async () => {
     if (!pl || !picked.length) return;
     await api(`/playlists/${pl.id}/videos/remove`, 'POST', { videoIds: picked });
@@ -312,7 +324,8 @@ function Library({ onLogout, justIn }) {
       )}
       <HttpsNotice onOpen={() => { setStartTab('playback'); setView('settings'); }} />
       {scan?.running && <ScanBar scan={scan} />}
-      {res.key === null && <LoadingNote justIn={justIn} />}
+      <DriveNote drive={drive} />
+      {res.key === null && drive.state === 'awake' && !drive.ready && <LoadingNote justIn={justIn} />}
 
       {view === 'settings' ? (
         <Settings startTab={startTab} autoplay={autoplay} onAutoplay={setAuto} scan={scan} onScan={startScan} onDirsChanged={() => setScan({ running: true, found: 0, done: 0 })} onLogout={onLogout} />
@@ -347,7 +360,7 @@ function Library({ onLogout, justIn }) {
                   <option value="recent">Recently played</option>
                 </select>
               );
-              const editBtn = view === 'pl' && pl && <button className={editMode ? 'chip on editbtn' : 'chip editbtn'} onClick={() => { setEditMode(!editMode); setPicked([]); }}>{editMode ? 'Done' : 'Edit'}</button>;
+              const editBtn = !picking && <button className={editMode ? 'chip on editbtn' : 'chip editbtn'} onClick={() => { setEditMode(!editMode); setPicked([]); setBulkMsg(''); }}>{editMode ? 'Done' : 'Select'}</button>;
               const inPerformer = view === 'people' && performer, inPlaylist = view === 'pl' && pl;
               if (inPerformer || inPlaylist) return (
                 <div className="collhead">
@@ -376,14 +389,36 @@ function Library({ onLogout, justIn }) {
                 </div>
               );
             })()}
-            {editMode && (
-              <div className="editbar">
+            {editMode && !picking && (
+              <div className="editbar" role="toolbar" aria-label="Bulk edit">
                 <button onClick={() => setPicked(picked.length === videos.length ? [] : videos.map((v) => v.id))}>{videos.length && picked.length === videos.length ? 'Clear' : 'Select all'}</button>
                 <span className="dim">{picked.length} selected</span>
-                <button className="rm" disabled={!picked.length} onClick={removePicked}>Remove from collection</button>
-                <button className="ghostdanger" onClick={() => setPlModal('delete')}>Delete collection</button>
+                <div className="bulkbtns">
+                  <button disabled={!picked.length || bulkBusy} onClick={() => setBulk('tags')}>Tags</button>
+                  <button disabled={!picked.length || bulkBusy} onClick={() => setBulk('performers')}>Performers</button>
+                  <button disabled={!picked.length || bulkBusy} onClick={bulkFav}>{allFav ? 'Unfavorite' : 'Favorite'}</button>
+                  <button disabled={!picked.length || bulkBusy} onClick={() => setBulk('collection')}>Collection</button>
+                  {view === 'pl' && pl && <button className="rm" disabled={!picked.length || bulkBusy} onClick={removePicked}>Remove from collection</button>}
+                  <button className="rm" disabled={!picked.length || bulkBusy} onClick={() => setBulk('delete')}>Delete…</button>
+                </div>
+                {view === 'pl' && pl && <button className="ghostdanger" onClick={() => setPlModal('delete')}>Delete collection</button>}
+                {bulkMsg && <span className="bulkmsg" role="status">{bulkMsg}</span>}
               </div>
             )}
+            {bulk === 'tags' && <BulkNamesModal kind="tags" picked={videos.filter((v) => picked.includes(v.id))} known={tags.map((t) => t.name)} onClose={() => setBulk(null)} onApply={(d) => applyBulk(d, 'Tags updated')} />}
+            {bulk === 'performers' && <BulkNamesModal kind="performers" picked={videos.filter((v) => picked.includes(v.id))} known={performers.map((p) => p.name)} onClose={() => setBulk(null)} onApply={(d) => applyBulk(d, 'Performers updated')} />}
+            {bulk === 'collection' && <BulkCollectionModal count={picked.length} playlists={playlists} onClose={() => setBulk(null)} onPick={async (id, name) => { await applyBulk({ playlist: id }, `Added to ${name}`); setPlaylists(await api('/playlists')); }} onCreate={async (name) => { const p = await api('/playlists', 'POST', { name }); await applyBulk({ playlist: p.id }, `Added to ${name}`); setPlaylists(await api('/playlists')); }} />}
+            {bulk === 'delete' && <ConfirmModal title={`Delete ${picked.length} video${picked.length === 1 ? '' : 's'}?`} text={`This permanently deletes ${picked.length === 1 ? 'the video file' : `these ${picked.length} video files`} from your drive. It can't be undone and nothing goes to a trash folder.`} action="Delete permanently" cancelLabel="Keep"
+              onConfirm={async () => {
+                setBulk(null); setBulkBusy(true);
+                try {
+                  const r = await api('/videos/delete', 'POST', { ids: picked });
+                  setBulkMsg(r.failed?.length ? `Deleted ${r.deleted.length}, ${r.failed.length} couldn’t be deleted (${r.failed[0].error})` : `Deleted ${r.deleted.length}`);
+                  setPicked([]); loadMeta();
+                  if (videos.every((v) => picked.includes(v.id)) && page > 1) setPage(page - 1); else load();
+                } catch { setBulkMsg('Couldn’t delete. Try again.'); }
+                setBulkBusy(false);
+              }} onClose={() => setBulk(null)} />}
 
             {collPicking ? (
               <main className="cgrid">
@@ -499,7 +534,7 @@ function History({ onOpen }) {
     io.observe(node);
     return () => io.disconnect();
   }, [h?.items.length, h?.total]); // eslint-disable-line
-  if (!h) return <><h2 className="heading">History</h2><main className="grid">{Array.from({ length: 8 }, (_, i) => <div key={i} className="skel" />)}</main></>;
+  if (!h) return <><div className="toolbar"><h2 className="heading">History</h2></div><main className="grid">{Array.from({ length: 8 }, (_, i) => <div key={i} className="skel" />)}</main></>;
   const groups = [];
   for (const v of h.items) {
     const key = startOfDay(v.last_played).getTime(), g = groups[groups.length - 1];
@@ -507,7 +542,7 @@ function History({ onOpen }) {
   }
   return (
     <div className="history">
-      <h2 className="heading">History<small>{h.total}</small></h2>
+      <div className="toolbar"><h2 className="heading">History<small>{h.total}</small></h2></div>
       {!h.items.length && (
         <div className="empty"><Logo size={44} /><p>Nothing watched yet. Videos you play show up here, grouped by the day you watched them.</p></div>
       )}
@@ -553,6 +588,37 @@ function Pager({ page, pages, total, onPage }) {
       <div className="dim pinfo">Page {page} of {pages} · {total} videos</div>
     </div>
   );
+}
+
+// Tells you when the media drive is asleep/spinning up (or unplugged). Asks only when the app opens or comes back to the
+// foreground, and then every 2 s only until the drive answers, so it never keeps a sleeping drive awake.
+function useDrive() {
+  const [d, setD] = useState({ state: 'awake' });
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let alive = true, timer = null, wasWaking = false;
+    const ask = () => {
+      clearTimeout(timer);
+      api('/drive').then((r) => {
+        if (!alive) return;
+        setD(r);
+        if (r.state === 'waking') { wasWaking = true; timer = setTimeout(ask, 2000); }
+        else if (wasWaking && r.state === 'awake') { wasWaking = false; setReady(true); setTimeout(() => alive && setReady(false), 2500); }
+      }).catch(() => {});
+    };
+    const vis = () => { if (document.visibilityState === 'visible') ask(); };
+    ask();
+    document.addEventListener('visibilitychange', vis);
+    return () => { alive = false; clearTimeout(timer); document.removeEventListener('visibilitychange', vis); };
+  }, []);
+  return { ...d, ready };
+}
+function DriveNote({ drive }) {
+  if (drive.state === 'waking') return <div className="loadnote drive" role="status"><span className="btnspin" aria-hidden="true" /><span><b>Waking up your drive…</b> Videos will load as soon as it spins up.</span></div>;
+  if (drive.state === 'offline') return <div className="loadnote drive off" role="status"><Icon name="x" size={18} /><span><b>Your media drive isn’t connected.</b> Plug it in or check the folder in Settings → Library. Thumbnails and details still work.</span></div>;
+  if (drive.state === 'partial') return <div className="loadnote drive off" role="status"><Icon name="x" size={18} /><span><b>One of your media folders is missing.</b> Some videos may not play until it’s back.</span></div>;
+  if (drive.ready) return <div className="loadnote drive ok" role="status"><Icon name="check" size={18} /><span><b>Drive ready.</b></span></div>;
+  return null;
 }
 
 // If the first batch of videos is slow (a sleeping hard drive), say what's happening instead of leaving an empty page
@@ -845,6 +911,71 @@ function DuplicateWizard({ onClose, onChanged }) {
   );
 }
 
+// Add or remove tags / performers on every selected video at once
+function BulkNamesModal({ kind, picked, known, onClose, onApply }) {
+  const key = kind === 'tags' ? 'tags' : 'performers';
+  const label = kind === 'tags' ? 'tag' : 'performer';
+  const [add, setAdd] = useState([]);
+  const [drop, setDrop] = useState([]);
+  const [text, setText] = useState('');
+  const counts = {};
+  for (const v of picked) for (const n of v[key] || []) counts[n] = (counts[n] || 0) + 1;
+  const existing = Object.keys(counts).sort((x, y) => x.localeCompare(y));
+  const commit = () => {
+    const parts = text.split(',').map((t) => (kind === 'tags' ? t.trim().toLowerCase() : t.trim())).filter(Boolean);
+    if (parts.length) setAdd((c) => [...new Set([...c, ...parts])]);
+    setText('');
+  };
+  const listId = `bulk-${kind}`;
+  return (
+    <Modal title={`${kind === 'tags' ? 'Tags' : 'Performers'} · ${picked.length} video${picked.length === 1 ? '' : 's'}`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); commit(); }}>
+        <label className="flabel">Add {label}s to all</label>
+        <input className="full" list={listId} autoFocus placeholder={kind === 'tags' ? 'e.g. beach, summer' : 'Type a name'} value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (text.trim()) commit(); else if (add.length || drop.length) onApply(kind === 'tags' ? { addTags: add, removeTags: drop } : { addPerformers: add, removePerformers: drop }); } }} />
+        <datalist id={listId}>{known.map((n) => <option key={n} value={n} />)}</datalist>
+        {add.length > 0 && <div className="bchips">{add.map((n) => <button type="button" key={n} className="chip on" onClick={() => setAdd(add.filter((x) => x !== n))}>{n} ✕</button>)}</div>}
+      </form>
+      {existing.length > 0 && (
+        <>
+          <label className="flabel" style={{ marginTop: 14 }}>On these videos (tap to remove)</label>
+          <div className="bchips">
+            {existing.map((n) => (
+              <button type="button" key={n} className={drop.includes(n) ? 'chip dropped' : 'chip'} aria-pressed={drop.includes(n)} onClick={() => setDrop(drop.includes(n) ? drop.filter((x) => x !== n) : [...drop, n])}>
+                {n} <small>{counts[n]}/{picked.length}</small>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="mactions sticky">
+        <button type="button" onClick={onClose}>Cancel</button>
+        <button type="button" className="primary" disabled={!add.length && !drop.length && !text.trim()}
+          onClick={() => { const extra = text.split(',').map((t) => (kind === 'tags' ? t.trim().toLowerCase() : t.trim())).filter(Boolean); const all = [...new Set([...add, ...extra])]; onApply(kind === 'tags' ? { addTags: all, removeTags: drop } : { addPerformers: all, removePerformers: drop }); }}>
+          Apply{add.length + drop.length ? ` (${add.length ? `+${add.length}` : ''}${add.length && drop.length ? ' ' : ''}${drop.length ? `−${drop.length}` : ''})` : ''}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function BulkCollectionModal({ count, playlists, onClose, onPick, onCreate }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={`Add ${count} video${count === 1 ? '' : 's'} to a collection`} onClose={onClose}>
+      <div className="pllist">
+        {playlists.map((p) => <button key={p.id} type="button" className="plpick" onClick={() => onPick(p.id, p.name)}><span>{p.name}</span><small className="dim">{p.n}</small></button>)}
+        {!playlists.length && <p className="dim sm">No collections yet. Create one below.</p>}
+      </div>
+      <form className="row" onSubmit={async (e) => { e.preventDefault(); if (!name.trim() || busy) return; setBusy(true); await onCreate(name.trim()); setBusy(false); }}>
+        <input className="grow" placeholder="New collection name" value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
+        <button className={busy ? 'primary busy' : 'primary'} disabled={busy || !name.trim()}>{busy ? <><span className="btnspin" aria-hidden="true" />Creating…</> : <>Create &amp; add</>}</button>
+      </form>
+    </Modal>
+  );
+}
+
 function ConfirmModal({ title, text, action, onConfirm, onClose, cancelLabel = 'Cancel' }) {
   return (
     <Modal title={title} onClose={onClose}>
@@ -950,7 +1081,10 @@ function TokenField({ label, icon, values, onChange, known, placeholder, lower }
 }
 
 // One place to edit a video. Nothing is saved until Save; Cancel (or Esc) throws the changes away.
-function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame }) {
+function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) {
+  const [askDel, setAskDel] = useState(false);
+  const [delBusy, setDelBusy] = useState(false);
+  const [delErr, setDelErr] = useState('');
   const ext = (v.filename || '').match(/\.[^.]+$/)?.[0] || '';
   const baseName = (v.filename || '').slice(0, (v.filename || '').length - ext.length);
   const [title, setTitle] = useState(v.title);
@@ -1084,6 +1218,21 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame }) {
             ))}
           </details>
         )}
+        <div className="field dangerzone">
+          <button type="button" className="rm dangerbtn" onClick={() => setAskDel(true)}>Delete video and file…</button>
+          {delErr && <p className="err">{delErr}</p>}
+        </div>
+        {askDel && <ConfirmModal title="Delete this video?" text={`This permanently deletes “${v.filename || v.title}” from your drive, along with its tags, notes and history in voomy. It can't be undone and nothing goes to a trash folder.`} action={delBusy ? 'Deleting…' : 'Delete permanently'} cancelLabel="Keep"
+          onClose={() => setAskDel(false)}
+          onConfirm={async () => {
+            if (delBusy) return; setDelBusy(true); setDelErr('');
+            try {
+              const r = await api('/videos/delete', 'POST', { ids: [v.id] });
+              if (r.deleted?.includes(v.id)) { setAskDel(false); onDeleted?.(); return; }
+              setAskDel(false); setDelErr(r.failed?.[0]?.error || 'Couldn’t delete the file.');
+            } catch { setAskDel(false); setDelErr('Couldn’t delete the file. Try again.'); }
+            setDelBusy(false);
+          }} />}
         {err && <p className="err">{err}</p>}
         <div className="mactions sticky">
           <button type="button" className={`thumbbtn tb-${tstate}`} disabled={tstate === 'busy' || tstate === 'done'} aria-live="polite"
@@ -1328,7 +1477,7 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
       </>}
 
       {plOpen && <PlaylistModal videoId={id} playlists={playlists} onClose={() => setPlOpen(false)} onChange={onChange} />}
-      {v && editOpen && <EditModal v={v} marks={marks} onClose={() => setEditOpen(false)} onThumb={setThumb} onFrame={frameForPhoto}
+      {v && editOpen && <EditModal v={v} marks={marks} onDeleted={() => { setEditOpen(false); onChange(); onBack(); }} onClose={() => setEditOpen(false)} onThumb={setThumb} onFrame={frameForPhoto}
         onSaved={() => { setEditOpen(false); loadV(); loadMarks(); onChange(); setNote('Saved'); }} />}
     </div>
   );

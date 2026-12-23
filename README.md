@@ -154,3 +154,12 @@ Settings → Activity starts with library totals (videos, size, hours of footage
 ## Stopping and starting
 
 Every time voomy starts it scans your folders again: videos copied in while it was stopped are imported, and their length, resolution and thumbnail are worked out. If voomy was stopped in the middle of a scan (or a file was still being copied), the next start also finishes those half-imported videos. You can also press **Scan** in Settings → Library at any time.
+
+## Bulk edit, delete and the drive indicator
+
+- **Select** (Library, Favorites, Collections, search results): tap cards to pick them, or select all, then add or remove tags and performers, favorite, add to or remove from a collection, or delete.
+- **Delete video and file** is at the bottom of the Edit modal. It removes the file from disk permanently, after a confirmation. There is no trash folder.
+- **More like this** ranks by shared performers first, then shared tags, then similar length, and fills the rest with random picks.
+- **Drive indicator**: if a hard drive is asleep or unplugged, a note appears at the top of the library ("Waking up your drive", "Drive not found") and clears itself. Nothing polls in the background; it checks when you open voomy or return to it.
+- **Design refresh**: shared colour/spacing tokens, one button style, one modal style, themed scrollbars and hover states.
+- **Reverting**: `voomy-previous.zip` is the build from before these changes. Unzip it in place of this one; your `data` folder is untouched by either.

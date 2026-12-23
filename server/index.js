@@ -374,6 +374,28 @@ function wakeDrives() {
   lastWake = Date.now();
   for (const d of getDirs()) fs.promises.readdir(d).catch(() => {});
 }
+// ---------- is the media drive awake? ----------
+// One cheap directory read per folder, answered within ~1.3 s. If it takes longer the drive is spinning up: we report "waking"
+// and let the read finish in the background. Nothing polls this on a timer (that would keep a platter drive from ever sleeping):
+// the app asks when it opens or comes back to the foreground, and then only until the drive answers.
+const drive = { state: 'unknown', ms: 0, at: 0, probing: null };
+function probeDrive() {
+  if (drive.probing) return drive.probing;
+  const dirs = getDirs();
+  if (!dirs.length) { drive.state = 'awake'; drive.at = Date.now(); return Promise.resolve(); }
+  const t0 = Date.now();
+  drive.probing = Promise.all(dirs.map((d) => fs.promises.readdir(d).then(() => 'ok', (e) => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'gone' : 'ok'))))
+    .then((r) => { drive.state = r.every((x) => x === 'gone') ? 'offline' : r.includes('gone') ? 'partial' : 'awake'; drive.ms = Date.now() - t0; drive.at = Date.now(); })
+    .catch(() => { drive.state = 'awake'; })
+    .finally(() => { drive.probing = null; });
+  return drive.probing;
+}
+app.get('/api/drive', async (_req, res) => {
+  const p = probeDrive();
+  await Promise.race([p, new Promise((r) => setTimeout(r, 1300))]);
+  res.json({ state: drive.probing ? 'waking' : drive.state, ms: drive.ms });
+});
+
 app.get('/api/auth/status', (req, res) => { res.json({ setup: !getS('pw'), authed: authed(req) }); wakeDrives(); });
 app.post('/api/auth/setup', (req, res) => { // only works while no password exists
   if (getS('pw')) return res.sendStatus(403);
@@ -565,16 +587,31 @@ app.get('/api/videos/:id/sprite', (req, res) => {
 });
 
 // "More like this": most shared tags first, then topped up with random picks
+// More like this: shared performers count most (4 points each), then shared tags (1 each), then a similar length (+1).
+// Ties are shuffled so the list varies between visits; if fewer than 12 videos share anything, it is filled with random picks.
 app.get('/api/videos/:id/related', (req, res) => {
   const id = Number(req.params.id);
-  const ids = db.prepare(`SELECT vt2.video_id vid FROM video_tags vt1 JOIN video_tags vt2 ON vt2.tag_id=vt1.tag_id AND vt2.video_id!=vt1.video_id
-      JOIN videos v ON v.id=vt2.video_id AND v.missing=0 WHERE vt1.video_id=? GROUP BY vt2.video_id ORDER BY COUNT(*) DESC, RANDOM() LIMIT 12`).all(id).map((r) => r.vid);
-  if (ids.length < 12) {
-    const skip = [id, ...ids];
-    ids.push(...db.prepare(`SELECT id FROM videos WHERE missing=0 AND id NOT IN (${skip.map(() => '?').join(',')}) ORDER BY RANDOM() LIMIT ?`)
-      .all(...skip, 12 - ids.length).map((r) => r.id));
+  const me = db.prepare('SELECT duration FROM videos WHERE id=?').get(id);
+  if (!me) return res.json([]);
+  const score = new Map();
+  const add = (rows, w) => { for (const r of rows) score.set(r.vid, (score.get(r.vid) || 0) + w * r.n); };
+  add(db.prepare('SELECT b.video_id vid, COUNT(*) n FROM video_performers a JOIN video_performers b ON b.performer_id=a.performer_id AND b.video_id!=a.video_id WHERE a.video_id=? GROUP BY b.video_id').all(id), 4);
+  add(db.prepare('SELECT b.video_id vid, COUNT(*) n FROM video_tags a JOIN video_tags b ON b.tag_id=a.tag_id AND b.video_id!=a.video_id WHERE a.video_id=? GROUP BY b.video_id').all(id), 1);
+  const ids = [...score.keys()];
+  const dur = new Map(), live = new Set();
+  for (let i = 0; i < ids.length; i += 500) { // chunked to stay under SQLite's variable limit
+    const part = ids.slice(i, i + 500);
+    for (const r of db.prepare(`SELECT id, duration FROM videos WHERE missing=0 AND id IN (${part.map(() => '?').join(',')})`).all(...part)) { live.add(r.id); dur.set(r.id, r.duration || 0); }
   }
-  res.json(byIds(ids));
+  const ranked = ids.filter((v) => live.has(v)).map((v) => {
+    const d = dur.get(v), close = me.duration > 0 && d > 0 && Math.abs(d - me.duration) / me.duration < 0.3 ? 1 : 0;
+    return { v, s: score.get(v) + close, r: Math.random() };
+  }).sort((x, y) => y.s - x.s || x.r - y.r).slice(0, 12).map((x) => x.v);
+  if (ranked.length < 12) {
+    const skip = [id, ...ranked];
+    ranked.push(...db.prepare(`SELECT id FROM videos WHERE missing=0 AND id NOT IN (${skip.map(() => '?').join(',')}) ORDER BY RANDOM() LIMIT ?`).all(...skip, 12 - ranked.length).map((r) => r.id));
+  }
+  res.json(byIds(ranked));
 });
 
 const inLibrary = (p) => getDirs().some((d) => { const root = path.resolve(d); return path.resolve(p).startsWith(root + path.sep); });
@@ -692,7 +729,7 @@ function removeVideoRecords(id) {
   fs.rmSync(path.join(THUMBS, `${id}.jpg`), { force: true }); fs.rmSync(path.join(SPRITES, `${id}.jpg`), { force: true });
 }
 // Deletes the chosen videos AND their files on disk. Optionally folds their tags, performers, favorite and play counts into `keep`.
-app.post('/api/duplicates/delete', (req, res) => {
+app.post(['/api/duplicates/delete', '/api/videos/delete'], (req, res) => { // also used by Edit video and bulk edit
   const ids = [...new Set((req.body.ids || []).map(Number).filter(Boolean))], keep = Number(req.body.keep) || 0;
   if (!ids.length) return res.status(400).json({ error: 'Nothing selected' });
   if (keep && ids.includes(keep)) return res.status(400).json({ error: 'The video you keep cannot be in the delete list' });
@@ -749,6 +786,38 @@ app.post('/api/videos/:id/played', (req, res) => {
   res.json({ ok: true });
 });
 
+// bulk edit: one request changes many videos. Everything is optional.
+// { ids, addTags[], removeTags[], addPerformers[], removePerformers[], favorite: true|false, playlist: id }
+app.post('/api/videos/bulk', (req, res) => {
+  const b = req.body || {};
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isInteger))].slice(0, 5000);
+  if (!ids.length) return res.status(400).json({ error: 'Nothing selected' });
+  const names = (x, clean) => [...new Set((Array.isArray(x) ? x : []).map(clean).filter(Boolean))].slice(0, 100);
+  const tagN = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 60);
+  const addT = names(b.addTags, tagN), remT = names(b.removeTags, tagN), addP = names(b.addPerformers, cleanName), remP = names(b.removePerformers, cleanName);
+  const live = ids.filter((i) => db.prepare('SELECT 1 FROM videos WHERE id=?').get(i));
+  db.exec('BEGIN');
+  try {
+    for (const id of live) {
+      for (const t of addT) addTag(id, t);
+      for (const t of remT) db.prepare('DELETE FROM video_tags WHERE video_id=? AND tag_id=(SELECT id FROM tags WHERE name=?)').run(id, t);
+      for (const n of addP) {
+        db.prepare('INSERT OR IGNORE INTO performers(name) VALUES(?)').run(n);
+        db.prepare('INSERT OR IGNORE INTO video_performers SELECT ?, id FROM performers WHERE name=?').run(id, n);
+      }
+      for (const n of remP) db.prepare('DELETE FROM video_performers WHERE video_id=? AND performer_id=(SELECT id FROM performers WHERE name=?)').run(id, n);
+      if (typeof b.favorite === 'boolean') db.prepare('UPDATE videos SET favorite=? WHERE id=?').run(+b.favorite, id);
+      if (b.playlist && db.prepare('SELECT 1 FROM playlists WHERE id=?').get(b.playlist)) {
+        const pos = db.prepare('SELECT COALESCE(MAX(pos),0)+1 p FROM playlist_videos WHERE playlist_id=?').get(b.playlist).p;
+        db.prepare('INSERT OR IGNORE INTO playlist_videos VALUES(?,?,?)').run(b.playlist, id, pos);
+      }
+    }
+    if (remT.length) db.prepare('DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM video_tags)').run();
+    if (remP.length) prunePerformers();
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch { /* none open */ } console.error('bulk edit failed', e); return res.status(500).json({ error: 'Bulk edit failed' }); }
+  res.json({ ok: true, changed: live.length });
+});
 app.post('/api/videos/:id/tags', (req, res) => { addTag(req.params.id, req.body.name); res.json({ ok: true }); });
 app.delete('/api/videos/:id/tags/:name', (req, res) => {
   db.prepare('DELETE FROM video_tags WHERE video_id=? AND tag_id=(SELECT id FROM tags WHERE name=?)').run(req.params.id, req.params.name);
