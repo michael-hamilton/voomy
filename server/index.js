@@ -197,7 +197,8 @@ async function scanOnce() {
   }
   scan.phase = 'importing';
   st.found = files.size;
-  const get = db.prepare('SELECT id,width,duration FROM videos WHERE path=?');
+  const get = db.prepare('SELECT id,width,duration,missing FROM videos WHERE path=?');
+  const haveThumb = idsIn(THUMBS);
   const revive = db.prepare('UPDATE videos SET missing=0 WHERE path=?');
   const ins = db.prepare('INSERT INTO videos(path,title,size,added) VALUES(?,?,?,?)');
   for (const [f, root] of files) {
@@ -205,10 +206,10 @@ async function scanOnce() {
     try { // one bad file must never stop the rest of the scan
       const known = get.get(f);
       if (known) {
-        revive.run(f);
+        if (known.missing) revive.run(f);
         // Finish anything an earlier run left half-done (server stopped mid-scan, older version, file still copying):
         // missing length or resolution, or no thumbnail yet
-        const hasThumb = fs.existsSync(path.join(THUMBS, `${known.id}.jpg`));
+        const hasThumb = haveThumb.has(known.id);
         if (!known.width || !known.duration || !hasThumb) {
           const i = (!known.width || !known.duration) ? await probe(f) : { duration: known.duration, width: known.width, height: 0 };
           if (i.width || i.duration) db.prepare('UPDATE videos SET duration=COALESCE(NULLIF(?,0),duration), width=COALESCE(NULLIF(?,0),width), height=COALESCE(NULLIF(?,0),height) WHERE id=?').run(i.duration, i.width, i.height, known.id);
@@ -246,16 +247,20 @@ async function scanOnce() {
 // (drive still spinning up, file still copying, a container without a duration) is tried again here.
 let repairState = { running: false, phase: '', done: 0, total: 0, durations: 0, thumbs: 0, previews: 0, stillBroken: 0, finished: 0 };
 const hasThumbFile = (id) => fs.existsSync(path.join(THUMBS, `${id}.jpg`));
+// One directory listing instead of one file check per video: much cheaper on a Pi's SD card or a slow disk
+const idsIn = (dir) => { try { return new Set(fs.readdirSync(dir).map((n) => parseInt(n, 10))); } catch { return new Set(); } };
 async function repairLibrary({ manual = false } = {}) {
   if (repairState.running) return;
   repairState = { running: true, phase: 'Reading video lengths', done: 0, total: 0, durations: 0, thumbs: 0, previews: 0, stillBroken: 0, finished: 0 };
   const R = repairState;
   try {
     if (manual) failedSprites.clear();
-    const live = () => db.prepare('SELECT id,path,duration,width FROM videos WHERE missing=0').all().filter((r) => fs.existsSync(r.path));
-    const todo1 = live().filter((r) => !r.duration || !r.width);
-    const todo2 = () => live().filter((r) => !hasThumbFile(r.id));
-    const todo3 = () => live().filter((r) => r.duration && !fs.existsSync(path.join(SPRITES, `${r.id}.jpg`)));
+    // The scan has already marked anything that disappeared, so no need to touch the media drive to check each file again
+    const live = () => db.prepare('SELECT id,path,duration,width FROM videos WHERE missing=0').all();
+    const rows0 = live();
+    const todo1 = rows0.filter((r) => !r.duration || !r.width);
+    const todo2 = () => { const have = idsIn(THUMBS); return live().filter((r) => !have.has(r.id)); };
+    const todo3 = () => { const have = idsIn(SPRITES); return live().filter((r) => r.duration && !have.has(r.id)); };
     R.total = todo1.length + todo2().length + todo3().length;
     for (const r of todo1) {
       if (R.cancel) break;
@@ -948,8 +953,8 @@ app.get('/api/repair', (_req, res) => {
   const n = (q) => db.prepare(q).get().n;
   res.json({ ...repairState, need: {
     durations: n("SELECT COUNT(*) n FROM videos WHERE missing=0 AND (duration IS NULL OR duration=0)"),
-    thumbs: db.prepare('SELECT id FROM videos WHERE missing=0').all().filter((r) => !hasThumbFile(r.id)).length,
-    previews: db.prepare('SELECT id FROM videos WHERE missing=0 AND duration>0').all().filter((r) => !fs.existsSync(path.join(SPRITES, `${r.id}.jpg`))).length } });
+    thumbs: (() => { const have = idsIn(THUMBS); return db.prepare('SELECT id FROM videos WHERE missing=0').all().filter((r) => !have.has(r.id)).length; })(),
+    previews: (() => { const have = idsIn(SPRITES); return db.prepare('SELECT id FROM videos WHERE missing=0 AND duration>0').all().filter((r) => !have.has(r.id)).length; })() } });
 });
 app.post('/api/repair', (_req, res) => { repairLibrary({ manual: true }); res.json({ started: true }); });
 
