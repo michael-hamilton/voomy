@@ -85,6 +85,8 @@ const EXT = new Set(['.mp4', '.m4v', '.webm', '.mkv', '.mov', '.avi', '.wmv', '.
 const SKIP_DIRS = new Set(['@eaDir', '$RECYCLE.BIN', 'System Volume Information', '#recycle', 'lost+found']);
 let scan = { running: false, phase: 'looking', found: 0, done: 0 };
 let rescanRequested = false;
+const failedProbes = new Set(); // videos ffprobe couldn't read: not retried on every scan, only by the manual Fix button
+const failedThumbs = new Set();
 const CANCELLED = new Error('Cancelled'); // thrown to unwind a scan the user stopped
 
 // Walks every subfolder, however deep. Symlinked folders are followed (once each, so loops can't hang it),
@@ -201,39 +203,35 @@ async function scanOnce() {
   const haveThumb = idsIn(THUMBS);
   const revive = db.prepare('UPDATE videos SET missing=0 WHERE path=?');
   const ins = db.prepare('INSERT INTO videos(path,title,size,added) VALUES(?,?,?,?)');
+  // Importing is only the quick part: add the video, read its length and size, tag it with its folder. Thumbnails and
+  // scrub previews are made afterwards in the background (repairLibrary), so a big first import isn't held up by them.
+  // Videos already known are only touched if they had gone missing. Half-finished ones are picked up by repairLibrary.
+  const todo = [];
   for (const [f, root] of files) {
     if (scan.cancel) throw CANCELLED;
-    try { // one bad file must never stop the rest of the scan
-      const known = get.get(f);
-      if (known) {
-        if (known.missing) revive.run(f);
-        // Finish anything an earlier run left half-done (server stopped mid-scan, older version, file still copying):
-        // missing length or resolution, or no thumbnail yet
-        const hasThumb = haveThumb.has(known.id);
-        if (!known.width || !known.duration || !hasThumb) {
-          const i = (!known.width || !known.duration) ? await probe(f) : { duration: known.duration, width: known.width, height: 0 };
-          if (i.width || i.duration) db.prepare('UPDATE videos SET duration=COALESCE(NULLIF(?,0),duration), width=COALESCE(NULLIF(?,0),width), height=COALESCE(NULLIF(?,0),height) WHERE id=?').run(i.duration, i.width, i.height, known.id);
-          if (i.duration && !hasThumb) await makeThumb(known.id, f, i.duration);
-          if (!known.duration && i.duration) { // import was interrupted before the folder tag was added
-            const rel = path.relative(root, path.dirname(f));
-            if (rel && !db.prepare('SELECT 1 FROM video_tags WHERE video_id=?').get(known.id)) addTag(known.id, rel.split(path.sep)[0]);
-            fresh.push(known.id);
-          }
-          if (i.duration) st.repaired++;
-        }
-      } else {
-        const title = path.basename(f, path.extname(f)).replace(/[._]+/g, ' ').trim();
-        const id = Number(ins.run(f, title, fs.statSync(f).size, Date.now()).lastInsertRowid);
-        fresh.push(id); st.added++;
-        const info = await probe(f);
-        db.prepare('UPDATE videos SET duration=?,width=?,height=? WHERE id=?').run(info.duration, info.width, info.height, id);
-        await makeThumb(id, f, info.duration);
-        const rel = path.relative(root, path.dirname(f));
-        if (rel) addTag(id, rel.split(path.sep)[0]); // top-level folder becomes a tag
-      }
-    } catch (e) { if (e === CANCELLED) throw e; console.error('skipped file', f, e.message); }
-    scan.done++;
+    const known = get.get(f);
+    if (known) { if (known.missing) revive.run(f); scan.done++; }
+    else todo.push([f, root]);
   }
+  const importOne = async ([f, root]) => {
+    scan.current = path.basename(f);
+    try { // one bad file must never stop the rest of the scan
+      const title = path.basename(f, path.extname(f)).replace(/[._]+/g, ' ').trim();
+      const id = Number(ins.run(f, title, fs.statSync(f).size, Date.now()).lastInsertRowid);
+      fresh.push(id); st.added++;
+      const info = await probe(f);
+      if (!info.duration) failedProbes.add(id);
+      db.prepare('UPDATE videos SET duration=?,width=?,height=? WHERE id=?').run(info.duration, info.width, info.height, id);
+      const rel = path.relative(root, path.dirname(f));
+      if (rel) addTag(id, rel.split(path.sep)[0]); // top-level folder becomes a tag
+    } catch (e) { console.error('skipped file', f, e.message); }
+    scan.done++;
+  };
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => { // a few at a time: reading lengths is light work
+    while (next < todo.length) { if (scan.cancel) throw CANCELLED; await importOne(todo[next++]); }
+  }));
+  scan.current = '';
   // Don't hide videos whose folder is just offline (unplugged drive) or couldn't be read this time
   const hold = [...dirs.filter((d) => !fs.existsSync(d)), ...skipped];
   for (const r of db.prepare('SELECT id,path FROM videos').all())
@@ -254,12 +252,12 @@ async function repairLibrary({ manual = false } = {}) {
   repairState = { running: true, phase: 'Reading video lengths', done: 0, total: 0, durations: 0, thumbs: 0, previews: 0, stillBroken: 0, finished: 0 };
   const R = repairState;
   try {
-    if (manual) failedSprites.clear();
+    if (manual) { failedSprites.clear(); failedProbes.clear(); failedThumbs.clear(); }
     // The scan has already marked anything that disappeared, so no need to touch the media drive to check each file again
     const live = () => db.prepare('SELECT id,path,duration,width FROM videos WHERE missing=0').all();
     const rows0 = live();
-    const todo1 = rows0.filter((r) => !r.duration || !r.width);
-    const todo2 = () => { const have = idsIn(THUMBS); return live().filter((r) => !have.has(r.id)); };
+    const todo1 = rows0.filter((r) => (!r.duration || !r.width) && !failedProbes.has(r.id));
+    const todo2 = () => { const have = idsIn(THUMBS); return live().filter((r) => !have.has(r.id) && !failedThumbs.has(r.id)); };
     const todo3 = () => { const have = idsIn(SPRITES); return live().filter((r) => r.duration && !have.has(r.id)); };
     R.total = todo1.length + todo2().length + todo3().length;
     for (const r of todo1) {
@@ -267,17 +265,29 @@ async function repairLibrary({ manual = false } = {}) {
       const i = await probe(r.path);
       if (i.duration || i.width) {
         db.prepare('UPDATE videos SET duration=COALESCE(NULLIF(?,0),duration), width=COALESCE(NULLIF(?,0),width), height=COALESCE(NULLIF(?,0),height) WHERE id=?').run(i.duration, i.width, i.height, r.id);
-        if (i.duration && !r.duration) R.durations++;
+        if (i.duration && !r.duration) {
+          R.durations++;
+          if (!db.prepare('SELECT 1 FROM video_tags WHERE video_id=?').get(r.id)) { // an interrupted import never got its folder tag
+            const root = getDirs().find((d) => r.path.startsWith(d + path.sep));
+            const rel = root && path.relative(root, path.dirname(r.path));
+            if (rel) addTag(r.id, rel.split(path.sep)[0]);
+          }
+        }
       }
+      if (!i.duration) failedProbes.add(r.id);
       R.done++;
     }
     R.phase = 'Making thumbnails';
-    for (const r of (R.cancel ? [] : todo2())) {
-      if (R.cancel) break;
-      const d = db.prepare('SELECT duration FROM videos WHERE id=?').get(r.id)?.duration || 0;
-      if (await makeThumb(r.id, r.path, d)) R.thumbs++;
-      R.done++;
-    }
+    const thumbJobs = R.cancel ? [] : todo2();
+    let ti = 0;
+    await Promise.all(Array.from({ length: Math.min(2, thumbJobs.length) }, async () => { // two at a time
+      while (ti < thumbJobs.length && !R.cancel) {
+        const r = thumbJobs[ti++];
+        const d = db.prepare('SELECT duration FROM videos WHERE id=?').get(r.id)?.duration || 0;
+        if (await makeThumb(r.id, r.path, d)) R.thumbs++; else failedThumbs.add(r.id);
+        R.done++;
+      }
+    }));
     R.phase = 'Building scrub previews';
     const sp = todo3();
     for (const r of (R.cancel ? [] : sp)) {
@@ -945,7 +955,7 @@ app.post('/api/thumbs/rebuild', (_req, res) => { // skips thumbnails the user pi
   res.json({ ok: true });
 });
 
-app.get('/api/scan', (_req, res) => res.json(scan));
+app.get('/api/scan', (_req, res) => res.json({ ...scan, repair: repairState.running ? { phase: repairState.phase, done: repairState.done, total: repairState.total } : null }));
 app.post('/api/scan', (_req, res) => { doScan('manual'); res.json({ started: true }); });
 app.post('/api/scan/cancel', (_req, res) => { if (scan.running) { scan.cancel = true; rescanRequested = false; } res.json({ ok: true }); });
 app.post('/api/repair/cancel', (_req, res) => { if (repairState.running) repairState.cancel = true; res.json({ ok: true }); });

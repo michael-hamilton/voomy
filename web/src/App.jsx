@@ -243,10 +243,16 @@ function Library({ onLogout, justIn }) {
 
   // poll scan status while running
   useEffect(() => {
-    if (!scan?.running) return;
-    const t = setInterval(() => api('/scan').then((s) => { setScan(s); if (!s.running) { load(); loadMeta(); } }), 1000);
+    const busy = !!scan?.running, fixing = !!scan?.repair;
+    if (!busy && !fixing) return;
+    let n = 0;
+    const t = setInterval(() => api('/scan').then((s) => {
+      setScan(s); n++;
+      if (!s.running && busy) { load(); loadMeta(); } // the import part is done: show what came in
+      else if (!s.running && (!s.repair || n % 8 === 0)) { load(); if (!s.repair) loadMeta(); } // thumbnails keep arriving: refresh now and then
+    }), 1000);
     return () => clearInterval(t);
-  }, [scan?.running, load, loadMeta]);
+  }, [scan?.running, !!scan?.repair, load, loadMeta]);
   useEffect(() => { api('/scan').then(setScan); }, []);
 
   const startScan = () => api('/scan', 'POST').then(() => setScan({ running: true, found: 0, done: 0 }));
@@ -323,7 +329,7 @@ function Library({ onLogout, justIn }) {
         </div>
       )}
       <HttpsNotice onOpen={() => { setStartTab('playback'); setView('settings'); }} />
-      {scan?.running && <ScanBar scan={scan} />}
+      {scan?.running ? <ScanBar scan={scan} /> : scan?.repair && <RepairBar r={scan.repair} />}
       <DriveNote drive={drive} />
       {res.key === null && drive.state === 'awake' && !drive.ready && <LoadingNote justIn={justIn} />}
 
@@ -635,6 +641,18 @@ function LoadingNote({ justIn }) {
 }
 
 // Progress strip: its background fills left-to-right as the scan completes
+// After the import, thumbnails and scrub previews are made in the background; the library is already usable.
+function RepairBar({ r }) {
+  const pct = r.total ? Math.min(100, Math.round((r.done / r.total) * 100)) : 0;
+  return (
+    <div className="scanbar slim" style={{ '--p': `${pct}%` }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <span>{r.phase || 'Finishing up'} {r.total ? `${r.done} of ${r.total}` : ''}</span>
+      <b>{pct}%</b>
+      <button type="button" className="taskx" aria-label="Stop" title="Stop" onClick={() => api('/repair/cancel', 'POST').catch(() => {})}><Icon name="x" size={16} /></button>
+    </div>
+  );
+}
+
 function ScanBar({ scan }) {
   const [ask, setAsk] = useState(false);
   const looking = scan.phase === 'looking' || !scan.found;
@@ -643,7 +661,7 @@ function ScanBar({ scan }) {
   return (
     <>
       <div className={looking ? 'scanbar looking' : 'scanbar'} style={{ '--p': `${pct}%` }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={looking ? undefined : pct}>
-        <span>{stopping ? 'Stopping…' : looking ? `Looking for videos…${scan.found ? ` ${scan.found} found` : ''}` : `Importing ${scan.done} of ${scan.found}`}</span>
+        <span>{stopping ? 'Stopping…' : looking ? `Looking for videos…${scan.found ? ` ${scan.found} found` : ''}` : `Importing ${scan.done} of ${scan.found}`}{!looking && !stopping && scan.current ? <small className="curfile"> · {scan.current}</small> : null}</span>
         {!looking && !stopping && <b>{pct}%</b>}
         {!stopping && <button type="button" className="taskx" aria-label="Cancel scan" title="Cancel" onClick={() => setAsk(true)}><Icon name="x" size={16} /></button>}
       </div>

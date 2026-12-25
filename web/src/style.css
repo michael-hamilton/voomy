@@ -747,3 +747,5 @@ html.kb-open .mactions.sticky { padding-bottom: 12px; }
 .player video::-webkit-media-controls-fullscreen-button { display: none !important; }
 .player video::-webkit-media-controls-overlay-enclosure { overflow: hidden; }
 .player.isvr .fsbtn { bottom: auto; top: calc(8px + env(safe-area-inset-top)); right: 8px; z-index: 7; }
+.scanbar .curfile { opacity: .7; font-weight: 400; display: inline-block; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.scanbar.slim { opacity: .92; }
