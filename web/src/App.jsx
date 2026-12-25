@@ -1044,10 +1044,12 @@ function TokenField({ label, icon, values, onChange, known, placeholder, lower }
   const input = useRef(null);
   const have = values.map((x) => x.toLowerCase());
   const typed = box.v.slice(0, box.n);
+  const sugg = typed.trim().length >= 1 ? known.filter((k) => k.toLowerCase().includes(typed.trim().toLowerCase()) && !have.includes(k.toLowerCase())).slice(0, 5) : []; // tap-to-add matches (the ghost text is hard to use on a phone)
   useEffect(() => { if (box.n < box.v.length && input.current === document.activeElement) input.current.setSelectionRange(box.n, box.v.length); }, [box]);
   const clean = (raw) => {
     let n = raw.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
     if (lower) n = n.toLowerCase();
+    else if (n === n.toLowerCase()) n = n.replace(/(^|[\s'’-])(\p{L})/gu, (m, p, c) => p + c.toUpperCase()); // names typed in lower case become Title Case; mixed case is left alone
     return known.find((k) => k.toLowerCase() === n.toLowerCase()) || n; // reuse the existing spelling
   };
   const add = (raw) => {
@@ -1073,9 +1075,10 @@ function TokenField({ label, icon, values, onChange, known, placeholder, lower }
       <div className="tokens">
         {values.map((n) => <button type="button" key={n} className="chip tok" onClick={() => onChange(values.filter((x) => x !== n))} aria-label={`Remove ${n}`}>{n}<span>✕</span></button>)}
         <input ref={input} value={box.v} placeholder={values.length ? 'Add another…' : placeholder} maxLength={80}
-          autoComplete="off" autoCorrect="off" autoCapitalize={lower ? 'none' : 'words'} spellCheck={false} enterKeyHint="done"
-          onChange={change} onKeyDown={key} onBlur={() => { if (box.v.trim()) add(box.v); }} />
+          autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} enterKeyHint="done"
+          onChange={change} onKeyDown={key} onBlur={(e) => { if (e.relatedTarget?.classList?.contains('sugg')) return; if (box.v.trim()) add(box.v); }} />
       </div>
+      {sugg.length > 0 && <div className="suggrow">{sugg.map((k) => <button type="button" key={k} className="chip sugg" onMouseDown={(e) => e.preventDefault()} onClick={() => { add(k); input.current?.focus(); }}>{k}</button>)}</div>}
     </div>
   );
 }
@@ -1996,7 +1999,30 @@ function Connecting() {
   return show ? <div className="connecting" role="status"><span className="btnspin" aria-hidden="true" />Connecting to voomy…</div> : null;
 }
 
+// On phones the on-screen keyboard covers the bottom of the page without resizing it, so a field in a sheet can end up hidden.
+// Track the visible area (visualViewport) and let sheets shrink to it, and scroll the focused field into view.
+function useKeyboardAware() {
+  useEffect(() => {
+    const vv = window.visualViewport, root = document.documentElement;
+    const upd = () => {
+      if (!vv) return;
+      const kb = window.innerHeight - vv.height - vv.offsetTop;
+      if (kb > 100 || (vv.offsetTop > 0 && window.innerHeight - vv.height > 100)) {
+        root.style.setProperty('--vvh', vv.height + 'px'); root.style.setProperty('--vvt', vv.offsetTop + 'px'); root.classList.add('kb-open');
+      } else { root.classList.remove('kb-open'); root.style.removeProperty('--vvh'); root.style.removeProperty('--vvt'); }
+    };
+    const focusIn = (e) => {
+      const t = e.target;
+      if (!t || !/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !t.closest('.pmodal')) return;
+      [250, 600].forEach((ms) => setTimeout(() => { if (document.activeElement === t) t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, ms));
+    };
+    vv?.addEventListener('resize', upd); vv?.addEventListener('scroll', upd); document.addEventListener('focusin', focusIn);
+    return () => { vv?.removeEventListener('resize', upd); vv?.removeEventListener('scroll', upd); document.removeEventListener('focusin', focusIn); };
+  }, []);
+}
+
 export default function Root() {
+  useKeyboardAware();
   const [st, setSt] = useState(null); // null = still checking, {down:true} = server unreachable
   const [busy, setBusy] = useState(false);
   const down = useNetDown();

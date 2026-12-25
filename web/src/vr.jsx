@@ -238,15 +238,15 @@ export default function VrStage({ video, vr, title, onFormat, onFlat, captureRef
             <button type="button" className="vrlink" onClick={onFlat}>This isn’t a VR video: play it normally</button>
           </div>
         )}
+        <div className="vrseekrow">
+          <span className="vrtime">{mmss(cur)}</span>
+          <input type="range" className="vrseek" style={{ "--p": (dur ? (cur / dur) * 100 : 0) + "%" }} min="0" max={dur || 0} step="0.1" value={Math.min(cur, dur || 0)} onChange={(e) => { video.currentTime = Number(e.target.value); }} aria-label="Seek" />
+          <span className="vrtime">{mmss(dur)}</span>
+        </div>
         <div className="vrctl">
           <button type="button" className="vrbtn" onClick={() => (video.paused ? video.play() : video.pause())} aria-label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
-          <span className="vrtime">{mmss(cur)}</span>
-          <input type="range" className="vrseek" min="0" max={dur || 0} step="0.1" value={Math.min(cur, dur || 0)} onChange={(e) => { video.currentTime = Number(e.target.value); }} aria-label="Seek" />
-          <span className="vrtime">{mmss(dur)}</span>
           <button type="button" className={open ? 'vrbtn on' : 'vrbtn'} onClick={() => setOpen(!open)} aria-expanded={open}>VR format</button>
-          {xr === 'yes' && <button type="button" className="vrbtn go" onClick={enterVr}>Enter VR</button>}
-          {xr === 'insecure' && <span className="vrnote">Headset mode needs https</span>}
-          {xr === 'no' && <span className="vrnote">No headset found</span>}
+          <button type="button" className="vrbtn go" onClick={enterVr} disabled={xr !== 'yes'}>Launch headset</button>
         </div>
       </div>
     </div>
