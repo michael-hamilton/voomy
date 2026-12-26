@@ -24,7 +24,7 @@ imported. If you add a folder while a scan is running, it is scanned right after
   To keep it running on boot, use pm2 (`npm i -g pm2 && pm2 start server/index.js --name voomy -- /mnt/videos && pm2 startup`).
 - **Phone app needs HTTPS** (localhost counts). Over plain `http://<ip>:3000` voomy works as a website, but phones won't
   install it properly or keep its launch screen for offline use, so with the server unreachable they show their own
-  "can't connect" page instead of voomy's. Settings → Playback → Offline start tells you whether your current address is OK.
+  "can't connect" page instead of voomy's. Settings → Preferences → Offline start tells you whether your current address is OK.
   Two easy ways to get https at home:
   - **Tailscale** (simplest): turn on HTTPS in the Tailscale admin console, then run `tailscale serve --bg 3000` on the
     computer and open the `https://<machine>.<tailnet>.ts.net` address on your phone.
@@ -118,9 +118,9 @@ Mark a video as VR in **Edit → VR video** (voomy suggests a format from file n
 - **VR format** button: *shape* (180°, 360° or a flat virtual screen), *layout* (mono, side-by-side 3D, top/bottom 3D) and *swap eyes*. Changes are saved for that video.
 - Thumbnails, performer photos and marked moments taken from a VR video use what the viewer is showing (one eye, the direction you're looking and your zoom), so point the view where you want it first.
 - *This isn't a VR video* plays it as a normal video (the **VR** chip under the title switches back).
-- **Enter VR** appears on devices with a headset (Meta Quest Browser, etc.). In the headset the trigger (or a hand pinch) plays/pauses and the thumbstick left/right skips 10 s; a small panel with time and progress appears for a few seconds after any input.
+- **Launch headset** appears on devices with a headset (Meta Quest Browser, etc.). In the headset the trigger (or a hand pinch) plays/pauses and the thumbstick left/right skips 10 s; a small panel with time and progress appears for a few seconds after any input.
 
-Headset mode (WebXR) is only allowed by browsers on **secure pages**: an `https://` address (or `localhost`). See the HTTPS section: Tailscale works for phones and computers; for a Quest on your home network the simplest options are a certificate you create yourself (`openssl req -x509 -newkey rsa:2048 -nodes -keyout data/key.pem -out data/cert.pem -days 825 -subj "/CN=voomy" -addext "subjectAltName=IP:YOUR.PC.IP.ADDRESS"`, then open `https://YOUR.PC.IP.ADDRESS:3000` in the Quest browser and accept the certificate warning), or USB debugging with `adb reverse tcp:3000 tcp:3000` and opening `http://localhost:3000` on the headset. Without https the viewer still works by dragging; only the Enter VR button is unavailable. Settings → Playback → VR videos shows what the current device supports.
+Headset mode (WebXR) is only allowed by browsers on **secure pages**: an `https://` address (or `localhost`). See the HTTPS section: Tailscale works for phones and computers; for a Quest on your home network the simplest options are a certificate you create yourself (`openssl req -x509 -newkey rsa:2048 -nodes -keyout data/key.pem -out data/cert.pem -days 825 -subj "/CN=voomy" -addext "subjectAltName=IP:YOUR.PC.IP.ADDRESS"`, then open `https://YOUR.PC.IP.ADDRESS:3000` in the Quest browser and accept the certificate warning), or USB debugging with `adb reverse tcp:3000 tcp:3000` and opening `http://localhost:3000` on the headset. Without https the viewer still works by dragging; only the Launch headset button is unavailable. Settings → Preferences → VR videos shows what the current device supports.
 
 High-resolution VR files (5.7K/8K, H.265) need a headset browser that can decode them; 4K H.264/H.265 (HEVC) is the safe choice for Quest.
 
@@ -161,5 +161,17 @@ Every time voomy starts it scans your folders again: videos copied in while it w
 - **Delete video and file** is at the bottom of the Edit modal. It removes the file from disk permanently, after a confirmation. There is no trash folder.
 - **More like this** ranks by shared performers first, then shared tags, then similar length, and fills the rest with random picks.
 - **Drive indicator**: if a hard drive is asleep or unplugged, a note appears at the top of the library ("Waking up your drive", "Drive not found") and clears itself. Nothing polls in the background; it checks when you open voomy or return to it.
-- **Design refresh**: shared colour/spacing tokens, one button style, one modal style, themed scrollbars and hover states.
-- **Reverting**: `voomy-previous.zip` is the build from before these changes. Unzip it in place of this one; your `data` folder is untouched by either.
+
+## Interface
+
+- **Phones**: five tabs along the bottom, Settings behind the gear at the top. Tags sit in a row under the search box: tap one to filter, or tap **Tags** for the full list with counts. The top bar slides away while you scroll down.
+- **Computers**: a side bar holds the pages and the tag list.
+- **Player**: tap to show the controls, double-tap a side to skip 10 seconds (keep tapping for more), drag the timeline to see preview frames. It also has speed, mark moment, mute, full screen, and AirPlay or picture in picture where the browser offers them. Keys: Space, arrows, F (full screen), M (mark), Esc.
+- **Sheets**: drag the top down to close. The Edit sheet asks before throwing away unsaved changes, unless you press Cancel.
+- **Thumbnail size** (icon beside Select) and **colours** (Settings → Preferences → Appearance) are remembered per device.
+- iPhones keep the icon and status bar style from when the app was added. To get new ones, remove voomy from the Home Screen and add it again.
+
+## Versions
+
+- `claude/stable-2026-12-26`: the app exactly as it was before the redesign. `git checkout claude/stable-2026-12-26 && npm start` goes back. Your `data` folder works with both.
+- `claude/redesign`: this version.

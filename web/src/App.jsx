@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { createPortal } from 'react-dom';
+import { Icon, Logo, Spin, fmt, FRAMES, whenSprite, spriteStyle, useMedia } from './ui.jsx';
+import Controls from './player.jsx';
 import { parseVr, joinVr, guessVr, vrLabel, PROJ_LABEL, LAYOUT_LABEL, DEFAULT_VR } from './vrformat.js';
 
 const VrStage = lazy(() => import('./vr.jsx')); // three.js is only fetched when a VR video is opened
@@ -37,44 +40,6 @@ const cacheSet = (m, k, val, max = 60) => { m.delete(k); m.set(k, val); if (m.si
 // The default library order is shuffled but fixed for the whole day (changes at local midnight).
 const daySeed = () => { const d = new Date(); return d.getFullYear() * 372 + (d.getMonth() + 1) * 31 + d.getDate(); };
 
-const fmt = (s) => {
-  s = Math.round(s || 0);
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0');
-};
-
-const ICONS = {
-  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
-  library: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-  heart: '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
-  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-  x: '<path d="M18 6 6 18M6 6l12 12"/>',
-  star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
-  bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
-  expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
-  compress: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
-  back: '<path d="m15 18-6-6 6-6"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
-  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>',
-  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
-};
-const Icon = ({ name, size = 20 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-    strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{ __html: ICONS[name] }} />
-);
-const Logo = ({ size = 28 }) => (
-  <svg width={size} height={size} viewBox="0 0 32 32">
-    <defs><linearGradient id="vg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#7c5cff" /><stop offset="1" stopColor="#ff4d8d" /></linearGradient></defs>
-    <rect width="32" height="32" rx="9" fill="url(#vg)" /><path d="M12.5 9.5v13l11-6.5z" fill="#fff" />
-  </svg>
-);
-
-const FRAMES = 20;
 const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement;
 // Resolution label from pixel size; 4K and up get a star
 const resInfo = (v) => {
@@ -91,7 +56,16 @@ const resInfo = (v) => {
 };
 const Res = ({ v, inline }) => {
   const r = resInfo(v);
-  return r ? <span className={inline ? 'res inline' : 'res'}>{r.star && <Icon name="star" size={11} />}{r.text}</span> : null;
+  return r ? <span className={(inline ? 'res inline' : 'res') + (r.star ? ' top' : '')}>{r.star && <Icon name="star" size={11} />}{r.text}</span> : null;
+};
+const WIDE = '(min-width: 900px)';
+// Per-device choices (theme, thumbnail size)
+const getPref = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
+const setPref = (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } };
+const THEMES = [['velvet', 'Velvet', '#160d12'], ['violet', 'Violet', '#0f0d17']];
+const applyTheme = (t) => {
+  document.documentElement.dataset.theme = t; setPref('voomy-theme', t);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', (THEMES.find((x) => x[0] === t) || THEMES[0])[2]);
 };
 const PER = 30;
 // "Today 5:12 AM", "Yesterday 9:40 PM", "Dec 3, 8:15 PM", or with the year for older ones
@@ -108,26 +82,6 @@ const thumb = (v) => { thumbAt.set(v.id, v.thumb_at || 0); return `/thumbs/${v.i
 // a performer's picture: the photo saved for them, otherwise the thumbnail of one of their videos
 const pphoto = (p) => (p.photo_at ? `/api/performers/${p.id}/photo?v=${p.photo_at}` : thumb({ id: p.vid, thumb_at: p.thumb_at }));
 const parseHash = () => { const m = location.hash.match(/^#\/watch\/(\d+)/); return m ? Number(m[1]) : null; };
-// Resolves true once the server has built the preview sprite (it answers 202 while working)
-const sprites = new Map();
-const whenSprite = (id) => {
-  if (!sprites.has(id)) {
-    sprites.set(id, new Promise((ok) => {
-      let tries = 0;
-      const poll = async () => {
-        try {
-          const r = await fetch(`/api/videos/${id}/sprite`);
-          if (r.status === 200) { await r.blob(); return ok(true); }
-          if (r.status !== 202 || ++tries > 80) return ok(false);
-        } catch { return ok(false); }
-        setTimeout(poll, 1500);
-      };
-      poll();
-    }));
-  }
-  return sprites.get(id);
-};
-
 // Where you were in the library (tab, tag/performer/search, page, scroll) survives a page reload, so closing a video
 // always returns to the same place even if the phone's browser reloaded the app while the video was open.
 const NAV = 'voomy-nav';
@@ -153,9 +107,11 @@ function Library({ onLogout, justIn }) {
   };
   const closeVideo = () => { if (navigated.current) { navigated.current = false; history.back(); } else { history.replaceState(null, '', location.pathname); setWatchId(null); } };
   const pickTag = (t) => { scrollY.current = 0; setSel([t]); setPerformer(''); setView('all'); setQ(''); setDq(''); closeVideo(); };
-  const pickPerformer = (n) => { scrollY.current = 0; setPerformer(n); setSel([]); setView('people'); setQ(''); setDq(''); setMenu(false); if (watchId != null) closeVideo(); else window.scrollTo(0, 0); };
-  const [menu, setMenu] = useState(false);
-  const goHome = () => { setMenu(false); setView('all'); setQ(''); setDq(''); setSel([]); setPerformer(''); setPl(null); setShuffleKey((k) => k + 1); setSeed(daySeed()); setPageState({ key: '', n: 1 }); window.scrollTo(0, 0); };
+  const pickPerformer = (n) => { scrollY.current = 0; setPerformer(n); setSel([]); setView('people'); setQ(''); setDq(''); if (watchId != null) closeVideo(); else window.scrollTo(0, 0); };
+  const wide = useMedia(WIDE);
+  const [filters, setFilters] = useState(false); // phone: the tag sheet
+  const [big, setBig] = useState(() => getPref('voomy-size', 'small') === 'big'); // larger thumbnails, fewer per row
+  const goHome = () => { setFilters(false); setView('all'); setQ(''); setDq(''); setSel([]); setPerformer(''); setPl(null); setShuffleKey((k) => k + 1); setSeed(daySeed()); setPageState({ key: '', n: 1 }); window.scrollTo(0, 0); };
   // per-device preference (phone and desktop can differ)
   const [autoplay, setAutoplay] = useState(() => { try { return localStorage.getItem('voomy-autoplay') === '1'; } catch { return false; } });
   const setAuto = (on) => { setAutoplay(on); try { localStorage.setItem('voomy-autoplay', on ? '1' : '0'); } catch { /* ignore */ } };
@@ -287,6 +243,13 @@ function Library({ onLogout, justIn }) {
     return <Watch id={watchId} playlists={playlists} pl={view === 'pl' ? pl : null} autoplay={autoplay}
       onBack={closeVideo} onOpen={(id) => openVideo(id, true)} onTag={pickTag} onPerformer={pickPerformer} onChange={refresh} />;
 
+  const switchTo = (k) => {
+    if (k === view && !performer && !pl) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; } // tapping the tab you're on goes back to the top
+    setView(k); setStartTab(''); setPerformer(''); if (k === 'pl') setPl(null);
+    if (k === 'people') setSel([]);
+    if (!(k === 'all' && view === 'fav') && !(k === 'fav' && view === 'all')) { setQ(''); setDq(''); } // a search carries over between Library and Favorites only
+    window.scrollTo(0, 0);
+  };
   const toggleTag = (t) => setSel((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
   const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1);
   const tagTitle = sel.map(cap).join(' & ');
@@ -301,33 +264,38 @@ function Library({ onLogout, justIn }) {
   const people = performers.filter((p) => p.name.toLowerCase().includes(dq.trim().toLowerCase()));
   const pages = Math.max(1, Math.ceil(total / PER));
 
+  const tagged = view === 'all' || view === 'fav'; // the pages that can be filtered by tag
+  const selecting = editMode && !picking && view !== 'settings' && view !== 'history';
+  const TABS = [['all', 'library', 'Library'], ['fav', 'heart', 'Favorites'], ['pl', 'stack', 'Collections'], ['history', 'clock', 'History'], ['people', 'user', 'Performers']];
+  const tabs = (wide ? [...TABS, ['settings', 'gear', 'Settings']] : TABS).map(([k, icon, label]) => (
+    <button key={k} className={view === k ? 'on' : ''} aria-current={view === k ? 'page' : undefined} onClick={() => switchTo(k)}><Icon name={icon} size={wide ? 20 : 23} /><span>{label}</span></button>
+  ));
+  const brand = <button className="brand" onClick={goHome} aria-label="Home"><Logo size={30} /><span>voomy</span></button>;
+  // phone: the tags in use first, then the most common ones; the button opens the full list
+  const rail = [...sel.map((n) => tags.find((t) => t.name === n) || { name: n }), ...tags.filter((t) => !sel.includes(t.name)).sort((x, y) => y.n - x.n)].slice(0, 16);
+
   return (
-    <div className="app">
-      <header className="top">
-        <button className="burger" onClick={() => setMenu(!menu)} aria-label="Menu" aria-expanded={menu}><Icon name={menu ? 'x' : 'menu'} size={22} /></button>
-        <button className="brand" onClick={goHome} aria-label="Home"><Logo /><span>voomy</span></button>
-        <span className="hspace" />
-        {view !== 'settings' && view !== 'history' && (
+    <div className={'app' + (wide ? ' wide' : '') + (selecting ? ' selecting' : '')}>
+      {wide && (
+        <aside className="side">
+          {brand}
+          <nav>{tabs}</nav>
+          {tagged && <div className="sidetags"><h2>Tags</h2><TagList tags={tags} selected={sel} onToggle={toggleTag} onClear={() => setSel([])} /></div>}
+          <button className="logout" onClick={onLogout}><Icon name="logout" size={18} />Log out</button>
+        </aside>
+      )}
+      <div className="page">
+      <TopBar>
+        {!wide && brand}
+        {view !== 'settings' && view !== 'history' ? (
           <label className="searchbox">
             <Icon name="search" size={18} />
-            <input type="search" placeholder={collPicking ? 'Search collections' : picking ? 'Search performers' : 'Search videos and tags'} value={q} onChange={(e) => setQ(e.target.value)} enterKeyHint="search" />
+            <input type="search" placeholder={collPicking ? 'Search collections' : picking ? 'Search performers' : wide ? 'Search titles, tags and performers' : 'Search'} aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} enterKeyHint="search" autoCapitalize="none" autoCorrect="off" />
             {q && <button type="button" className="clearq" aria-label="Clear search" onMouseDown={(e) => e.preventDefault()} onClick={(e) => { setQ(''); e.currentTarget.parentElement.querySelector('input')?.focus(); }}><Icon name="x" size={16} /></button>}
           </label>
-        )}
-        <button className="logout" onClick={onLogout} aria-label="Log out" title="Log out"><Icon name="logout" size={18} /></button>
-      </header>
-      {menu && (
-        <div className="menu" onClick={() => setMenu(false)}>
-          <div className="menupanel" onClick={(e) => e.stopPropagation()}>
-            {(view === 'all' || view === 'fav') && (
-              <Fold title="Tags" badge={sel.length || ''}>
-                <TagList tags={tags} selected={sel} onToggle={toggleTag} onClear={() => setSel([])} onDone={() => setMenu(false)} />
-              </Fold>
-            )}
-            <button className="menulogout" onClick={() => { setMenu(false); onLogout(); }}><Icon name="logout" size={18} />Log out</button>
-          </div>
-        </div>
-      )}
+        ) : <span className="grow" />}
+        {!wide && <button className={view === 'settings' ? 'iconbtn on' : 'iconbtn'} onClick={() => switchTo('settings')} aria-label="Settings"><Icon name="gear" size={23} /></button>}
+      </TopBar>
       <HttpsNotice onOpen={() => { setStartTab('playback'); setView('settings'); }} />
       {scan?.running ? <ScanBar scan={scan} /> : scan?.repair && <RepairBar r={scan.repair} />}
       <DriveNote drive={drive} />
@@ -336,11 +304,15 @@ function Library({ onLogout, justIn }) {
       {view === 'settings' ? (
         <Settings startTab={startTab} autoplay={autoplay} onAutoplay={setAuto} scan={scan} onScan={startScan} onDirsChanged={() => setScan({ running: true, found: 0, done: 0 })} onLogout={onLogout} />
       ) : view === 'history' ? (
-        <div className="layout solo"><div className="content"><History onOpen={openVideo} /></div></div>
+        <div className="content"><History onOpen={openVideo} /></div>
       ) : (
-        <div className={view === 'people' || view === 'pl' ? 'layout solo' : 'layout'}>
-          {view !== 'people' && view !== 'pl' && <aside className="side"><TagList tags={tags} selected={sel} onToggle={toggleTag} onClear={() => setSel([])} /></aside>}
-          <div className="content">
+          <div className={big ? 'content large' : 'content'}>
+            {!wide && tagged && tags.length > 0 && (
+              <div className="rail" role="group" aria-label="Filter by tag">
+                <button className={sel.length ? 'chip filterbtn on' : 'chip filterbtn'} onClick={() => setFilters(true)} aria-label="All tags"><Icon name="sliders" size={18} />{sel.length ? sel.length : 'Tags'}</button>
+                {rail.map((t) => <button key={t.name} className={sel.includes(t.name) ? 'chip on' : 'chip'} aria-pressed={sel.includes(t.name)} onClick={() => toggleTag(t.name)}>{t.name}{sel.includes(t.name) && <Icon name="x" size={14} />}</button>)}
+              </div>
+            )}
             {showFeatured && featured.length === 0 && (
               <section className="featured"><div className="shead"><h2>Random picks</h2></div><div className="hrow">{Array.from({ length: 6 }, (_, i) => <div key={i} className="skel pan" />)}</div></section>
             )}
@@ -348,7 +320,7 @@ function Library({ onLogout, justIn }) {
               <section className="featured">
                 <div className="shead">
                   <h2>Random picks</h2>
-                  <button className="chip" onClick={() => setShuffleKey((k) => k + 1)}>↻ Shuffle</button>
+                  <button className="chip" onClick={() => setShuffleKey((k) => k + 1)}><Icon name="shuffle" size={16} />Shuffle</button>
                 </div>
                 <div className="hrow">
                   {featured.map((v) => <Card key={v.id} v={v} onOpen={openVideo} pan />)}
@@ -366,13 +338,14 @@ function Library({ onLogout, justIn }) {
                   <option value="recent">Recently played</option>
                 </select>
               );
-              const editBtn = !picking && <button className={editMode ? 'chip on editbtn' : 'chip editbtn'} onClick={() => { setEditMode(!editMode); setPicked([]); setBulkMsg(''); }}>{editMode ? 'Done' : 'Select'}</button>;
+              const sizeBtn = !picking && total > 0 && !editMode && <button className="iconbtn sizebtn" aria-label={big ? 'Smaller thumbnails' : 'Larger thumbnails'} title={big ? 'Smaller thumbnails' : 'Larger thumbnails'} onClick={() => { setBig(!big); setPref('voomy-size', big ? 'small' : 'big'); }}><Icon name={big ? 'small' : 'big'} size={20} /></button>;
+              const editBtn = !picking && (editMode ? wide : total > 0) && <button className={editMode ? 'chip on editbtn' : 'chip editbtn'} onClick={() => { setEditMode(!editMode); setPicked([]); setBulkMsg(''); }}>{editMode ? 'Done' : 'Select'}</button>;
               const inPerformer = view === 'people' && performer, inPlaylist = view === 'pl' && pl;
               if (inPerformer || inPlaylist) return (
                 <div className="collhead">
                   <div className="collmain">
                     {inPerformer ? (person ? <img className="collimg" src={pphoto(person)} alt="" /> : <span className="collimg ph"><Icon name="user" size={30} /></span>)
-                      : <span className="collimg sq"><Icon name="list" size={30} /></span>}
+                      : <span className="collimg sq"><Collage covers={playlists.find((p) => p.id === pl.id)?.covers} /></span>}
                     <div className="colltext">
                       <h2 className="heading big">{heading}</h2>
                       <span className="dim">{loaded ? `${total} video${total === 1 ? '' : 's'}` : '\u00a0'}</span>
@@ -382,7 +355,7 @@ function Library({ onLogout, justIn }) {
                     <div className="collrow">
     {inPerformer && <button className="chip backchip" onClick={() => setPerformer('')} aria-label="All performers"><Icon name="back" size={16} />Performers</button>}
     {inPlaylist && <button className="chip backchip" onClick={() => { setPl(null); window.scrollTo(0, 0); }} aria-label="All collections"><Icon name="back" size={16} />Collections</button>}
-                      <div className="collactions">{editBtn}{sortSel}</div>
+                      <div className="collactions">{inPlaylist && editMode && <button className="chip ghostdanger" onClick={() => setPlModal('delete')}>Delete collection</button>}{wide && sizeBtn}{editBtn}{!editMode && sortSel}</div>
                     </div>
                   )}
                 </div>
@@ -390,24 +363,24 @@ function Library({ onLogout, justIn }) {
               return (
                 <div className="toolbar">
                   <h2 className="heading">{heading}<small>{collPicking ? (playlistsLoaded ? colls.length : '') : picking ? people.length : loaded ? total : ''}</small></h2>
-                  {collPicking && <button className="primary newpl" onClick={() => setPlModal('new')}><Icon name="plus" size={18} />New collection</button>}
-                  {editBtn}{sortSel}
+                  {collPicking && <button className="primary newpl" onClick={() => setPlModal('new')}><Icon name="plus" size={18} />New<span className="long"> collection</span></button>}
+                  {!editMode && sortSel}{sizeBtn}{editBtn}
                 </div>
               );
             })()}
-            {editMode && !picking && (
+            {selecting && (
               <div className="editbar" role="toolbar" aria-label="Bulk edit">
-                <button onClick={() => setPicked(picked.length === videos.length ? [] : videos.map((v) => v.id))}>{videos.length && picked.length === videos.length ? 'Clear' : 'Select all'}</button>
-                <span className="dim">{picked.length} selected</span>
-                <div className="bulkbtns">
-                  <button disabled={!picked.length || bulkBusy} onClick={() => setBulk('tags')}>Tags</button>
-                  <button disabled={!picked.length || bulkBusy} onClick={() => setBulk('performers')}>Performers</button>
-                  <button disabled={!picked.length || bulkBusy} onClick={bulkFav}>{allFav ? 'Unfavorite' : 'Favorite'}</button>
-                  <button disabled={!picked.length || bulkBusy} onClick={() => setBulk('collection')}>Collection</button>
-                  {view === 'pl' && pl && <button className="rm" disabled={!picked.length || bulkBusy} onClick={removePicked}>Remove from collection</button>}
-                  <button className="rm" disabled={!picked.length || bulkBusy} onClick={() => setBulk('delete')}>Delete…</button>
+                <div className="editcount">
+                  <b className="dim">{picked.length} selected</b>
+                  <button className="chip" onClick={() => setPicked(videos.length && picked.length === videos.length ? [] : videos.map((v) => v.id))}>{videos.length && picked.length === videos.length ? 'Clear' : 'Select all'}</button>
+                  {!wide && <button className="chip donebtn" onClick={() => { setEditMode(false); setPicked([]); setBulkMsg(''); }}>Done</button>}
                 </div>
-                {view === 'pl' && pl && <button className="ghostdanger" onClick={() => setPlModal('delete')}>Delete collection</button>}
+                <div className="bulkbtns">
+                  {[['tag', 'Tags', () => setBulk('tags')], ['user', 'Performers', () => setBulk('performers')], ['heart', allFav ? 'Unfavorite' : 'Favorite', bulkFav], ['stack', 'Collection', () => setBulk('collection')],
+                    ...(view === 'pl' && pl ? [['minus', 'Remove', removePicked, '', 'Remove from collection']] : []), ['trash', 'Delete', () => setBulk('delete'), 'rmt']].map(([ic, label, fn, cls = '', title]) => (
+                    <button key={ic} className={cls} title={title} aria-label={title} disabled={!picked.length || bulkBusy} onClick={fn}><Icon name={ic} size={21} /><span>{label}</span></button>
+                  ))}
+                </div>
                 {bulkMsg && <span className="bulkmsg" role="status">{bulkMsg}</span>}
               </div>
             )}
@@ -438,7 +411,7 @@ function Library({ onLogout, justIn }) {
                 {!playlistsLoaded && Array.from({ length: 6 }, (_, i) => <div key={i} className="skel csk" />)}
                 {playlistsLoaded && !colls.length && (
                   <div className="empty">
-                    <Icon name="list" size={44} />
+                    <Icon name="stack" size={44} />
                     {playlists.length ? <p>No collections match “{dq}”.</p> : <><p>No collections yet.</p><button className="primary" onClick={() => setPlModal('new')}>Create your first collection</button></>}
                   </div>
                 )}
@@ -468,8 +441,8 @@ function Library({ onLogout, justIn }) {
                   <Logo size={44} />
                   {view === 'pl' ? (pl ? <p>This collection is empty. Open a video and tap “Add to Collection”.</p> : playlists.length ? <p>Pick a collection.</p> : <><p>No collections yet.</p><button className="primary" onClick={() => setPlModal('new')}>New collection</button></>)
                     : view === 'fav' ? <p>No favorites yet. Open a video and tap Favorite.</p>
-                    : q || sel.length ? <p>No matches.</p>
-                    : <><p>Your library is empty.</p><button className="primary" onClick={() => setView('settings')}>Add a folder in Settings</button></>}
+                    : q || sel.length ? <><p>{sel.length ? `Nothing here has ${sel.length > 1 ? 'all of these tags' : 'this tag'}${q ? ` and matches “${q}”` : ''}.` : `Nothing matches “${q}”.`}</p><button onClick={() => { setSel([]); setQ(''); setDq(''); }}>Show everything</button></>
+                    : <><p>Your library is empty.</p><button className="primary" onClick={() => setView('settings')}>Add a folder</button></>}
                 </div>
               )}
             </main>
@@ -479,21 +452,41 @@ function Library({ onLogout, justIn }) {
               <Pager page={page} pages={pages} total={total} onPage={setPage} />
             )}
           </div>
-        </div>
       )}
+      </div>
 
       {plModal === 'new' && <NewPlaylistModal onCreate={createPlaylist} onClose={() => setPlModal(null)} />}
       {plModal === 'delete' && pl && (
         <ConfirmModal title="Delete collection?" text={`“${pl.name}” will be deleted. The videos stay in your library.`} action="Delete" onConfirm={deletePlaylist} onClose={() => setPlModal(null)} />
       )}
 
-      <nav>
-        {[['all', 'library', 'Library'], ['fav', 'heart', 'Favorites'], ['pl', 'list', 'Collections'], ['history', 'clock', 'History'], ['people', 'user', 'Performers'], ['settings', 'sliders', 'Settings']].map(([k, icon, label]) => (
-          <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); setStartTab(''); setMenu(false); setPerformer(''); if (k === 'people') { setSel([]); setQ(''); setDq(''); window.scrollTo(0, 0); } }}><Icon name={icon} size={20} /><span>{label}</span></button>
-        ))}
-      </nav>
+      {!wide && !selecting && <nav className="tabbar">{tabs}</nav>}
+      {filters && !wide && (
+        <Modal title="Tags" onClose={() => setFilters(false)} foot={<>
+          <button type="button" onClick={() => setSel([])} disabled={!sel.length}>Clear</button>
+          <button type="button" className="primary grow" onClick={() => { setFilters(false); window.scrollTo(0, 0); }}>{loaded ? `Show ${total} video${total === 1 ? '' : 's'}` : 'Show videos'}</button>
+        </>}>
+          <TagList tags={tags} selected={sel} onToggle={toggleTag} onClear={() => setSel([])} />
+        </Modal>
+      )}
     </div>
   );
+}
+
+// The bar at the top. On phones it slides away while you scroll down and returns as soon as you scroll up.
+function TopBar({ children }) {
+  const [hide, setHide] = useState(false);
+  useEffect(() => {
+    let y = window.scrollY, acc = 0;
+    const f = () => {
+      const n = Math.max(0, window.scrollY), d = n - y; y = n;
+      acc = Math.sign(d) === Math.sign(acc) ? acc + d : d;
+      if (n < 80) setHide(false); else if (acc > 24) setHide(true); else if (acc < -14) setHide(false);
+    };
+    window.addEventListener('scroll', f, { passive: true });
+    return () => window.removeEventListener('scroll', f);
+  }, []);
+  return <header className={hide ? 'top away' : 'top'}>{children}</header>;
 }
 
 // Watch history: every video you've played, newest first, in one block per day ("Watched today", "Watched 3 days ago", …)
@@ -555,10 +548,10 @@ function History({ onOpen }) {
       {groups.map((g) => (
         <section key={g.key} className="hday">
           <h3 className="hdaytitle">{watchedLabel(daysAgo(g.key))}<small>{new Date(g.key).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: daysAgo(g.key) > 300 ? 'numeric' : undefined })}</small></h3>
-          <main className="grid">{g.items.map((v) => <Card key={v.id} v={v} onOpen={onOpen} />)}</main>
+          <div className="grid">{g.items.map((v) => <Card key={v.id} v={v} onOpen={onOpen} />)}</div>
         </section>
       ))}
-      {h.items.length < h.total && <div ref={end} className="histend" aria-live="polite">{(slow || more) && slow ? <><span className="btnspin" aria-hidden="true" />Loading older videos…</> : null}</div>}
+      {h.items.length < h.total && <div ref={end} className="histend" aria-live="polite">{more && slow ? <><Spin />Loading older videos…</> : null}</div>}
     </div>
   );
 }
@@ -574,24 +567,18 @@ function pageList(page, pages, d) {
   });
   return out;
 }
-function useNarrow() {
-  const q = '(max-width: 600px)';
-  const [n, setN] = useState(() => window.matchMedia(q).matches);
-  useEffect(() => { const m = window.matchMedia(q), f = () => setN(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
-  return n;
-}
 function Pager({ page, pages, total, onPage }) {
-  const narrow = useNarrow();
+  const narrow = useMedia('(max-width: 600px)');
   return (
     <div className="pager" role="navigation" aria-label="Pages">
       <div className="pages">
-        <button className="pg nav" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">{narrow ? '‹' : '‹ Prev'}</button>
+        <button className="pg nav" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page"><Icon name="back" size={18} />{!narrow && 'Prev'}</button>
         {pageList(page, pages, narrow ? 1 : 2).map((n, i) => n === '…'
           ? <span key={'e' + i} className="gap">…</span>
           : <button key={n} className={n === page ? 'pg on' : 'pg'} aria-current={n === page ? 'page' : undefined} onClick={() => n !== page && onPage(n)}>{n}</button>)}
-        <button className="pg nav" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">{narrow ? '›' : 'Next ›'}</button>
+        <button className="pg nav" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">{!narrow && 'Next'}<Icon name="next" size={18} /></button>
       </div>
-      <div className="dim pinfo">Page {page} of {pages} · {total} videos</div>
+      <div className="dim pinfo">Page {page} of {pages}, {total} videos</div>
     </div>
   );
 }
@@ -620,9 +607,9 @@ function useDrive() {
   return { ...d, ready };
 }
 function DriveNote({ drive }) {
-  if (drive.state === 'waking') return <div className="loadnote drive" role="status"><span className="btnspin" aria-hidden="true" /><span><b>Waking up your drive…</b> Videos will load as soon as it spins up.</span></div>;
-  if (drive.state === 'offline') return <div className="loadnote drive off" role="status"><Icon name="x" size={18} /><span><b>Your media drive isn’t connected.</b> Plug it in or check the folder in Settings → Library. Thumbnails and details still work.</span></div>;
-  if (drive.state === 'partial') return <div className="loadnote drive off" role="status"><Icon name="x" size={18} /><span><b>One of your media folders is missing.</b> Some videos may not play until it’s back.</span></div>;
+  if (drive.state === 'waking') return <div className="loadnote drive" role="status"><Spin /><span><b>Waking up your drive…</b> Videos will load as soon as it spins up.</span></div>;
+  if (drive.state === 'offline') return <div className="loadnote drive off" role="status"><Icon name="alert" size={20} /><span><b>Your media drive isn’t connected.</b> Plug it in or check the folder in Settings → Library. Thumbnails and details still work.</span></div>;
+  if (drive.state === 'partial') return <div className="loadnote drive off" role="status"><Icon name="alert" size={20} /><span><b>One of your media folders is missing.</b> Some videos may not play until it’s back.</span></div>;
   if (drive.ready) return <div className="loadnote drive ok" role="status"><Icon name="check" size={18} /><span><b>Drive ready.</b></span></div>;
   return null;
 }
@@ -634,7 +621,7 @@ function LoadingNote({ justIn }) {
   if (!show) return null;
   return (
     <div className="loadnote" role="status">
-      <span className="btnspin" aria-hidden="true" />
+      <Spin />
       <span><b>{justIn ? 'Signed in.' : 'Loading your library…'}</b> {justIn ? 'Loading your media…' : ''} If your drive was asleep, it can take a few seconds to spin up.</span>
     </div>
   );
@@ -661,7 +648,7 @@ function ScanBar({ scan }) {
   return (
     <>
       <div className={looking ? 'scanbar looking' : 'scanbar'} style={{ '--p': `${pct}%` }} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={looking ? undefined : pct}>
-        <span>{stopping ? 'Stopping…' : looking ? `Looking for videos…${scan.found ? ` ${scan.found} found` : ''}` : `Importing ${scan.done} of ${scan.found}`}{!looking && !stopping && scan.current ? <small className="curfile"> · {scan.current}</small> : null}</span>
+        <span>{stopping ? 'Stopping…' : looking ? `Looking for videos…${scan.found ? ` ${scan.found} found` : ''}` : `Importing ${scan.done} of ${scan.found}`}{!looking && !stopping && scan.current ? <small className="curfile">{scan.current}</small> : null}</span>
         {!looking && !stopping && <b>{pct}%</b>}
         {!stopping && <button type="button" className="taskx" aria-label="Cancel scan" title="Cancel" onClick={() => setAsk(true)}><Icon name="x" size={16} /></button>}
       </div>
@@ -673,12 +660,14 @@ function ScanBar({ scan }) {
 
 function Card({ v, onOpen, pan, pick }) { // pick: set in playlist edit mode (tap selects instead of opening)
   return (
-    <div className={pick?.on ? 'card picked' : 'card'} onClick={() => (pick ? pick.toggle() : onOpen(v.id))}>
+    <div className={(pick?.on ? 'card picked' : 'card') + (pick ? ' picking' : '')} role={pick ? 'checkbox' : 'link'} aria-checked={pick ? pick.on : undefined} aria-label={v.title} tabIndex={0}
+      onKeyDown={(e) => { if (e.key === 'Enter' || (pick && e.key === ' ')) { e.preventDefault(); if (pick) pick.toggle(); else onOpen(v.id); } }} onClick={() => (pick ? pick.toggle() : onOpen(v.id))}>
       <PreviewThumb v={v} pan={pan}>
         {pick ? <span className={pick.on ? 'pick on' : 'pick'}>{pick.on && <Icon name="check" size={16} />}</span>
           : v.favorite ? <span className="fav"><Icon name="heart" size={14} /></span> : null}
       </PreviewThumb>
       <div className="title">{v.title}</div>
+      {v.performers?.length > 0 && <div className="by">{v.performers.join(', ')}</div>}
     </div>
   );
 }
@@ -688,37 +677,24 @@ function Collage({ covers }) {
   const c = (covers || []).slice(0, 4);
   return (
     <span className={`collage n${c.length}`}>
-      {c.length ? c.map((x) => <img key={x.id} src={`/thumbs/${x.id}.jpg?v=${x.t || 0}`} loading="lazy" alt="" />) : <span className="collage-empty"><Icon name="list" size={34} /></span>}
+      {c.length ? c.map((x) => <img key={x.id} src={`/thumbs/${x.id}.jpg?v=${x.t || 0}`} loading="lazy" alt="" />) : <span className="collage-empty"><Icon name="stack" size={32} /></span>}
     </span>
   );
 }
 
 // Multi-select: tap a tag to add it to the filter, tap again to remove it
-// collapsible section, closed by default
-function Fold({ title, badge, children }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="fold">
-      <button className="foldhead" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span>{title}</span>{badge ? <small className="badge">{badge}</small> : null}<span className={open ? 'caret up' : 'caret'}>▾</span>
-      </button>
-      {open && <div className="foldbody">{children}</div>}
-    </div>
-  );
-}
-
-function TagList({ tags, selected, onToggle, onClear, onDone }) {
+function TagList({ tags, selected, onToggle, onClear }) {
   const [f, setF] = useState('');
   const shown = tags.filter((t) => t.name.includes(f.trim().toLowerCase()));
   return (
     <div className="taglist">
-      {tags.length > 8 && <input type="search" placeholder="Filter tags" value={f} onChange={(e) => setF(e.target.value)} />}
+      {tags.length > 8 && <input type="search" placeholder="Find a tag" aria-label="Find a tag" value={f} onChange={(e) => setF(e.target.value)} autoCapitalize="none" autoCorrect="off" />}
       <button className={!selected.length ? 'tl on' : 'tl'} onClick={onClear}><span>All videos</span></button>
       {shown.map((t) => {
         const on = selected.includes(t.name);
-        return <button key={t.name} className={on ? 'tl on' : 'tl'} aria-pressed={on} onClick={() => onToggle(t.name)}><span>{on ? '✓ ' : ''}{t.name}</span><small>{t.n}</small></button>;
+        return <button key={t.name} className={on ? 'tl on' : 'tl'} aria-pressed={on} onClick={() => onToggle(t.name)}><i className="tickbox">{on && <Icon name="check" size={13} />}</i><span>{t.name}</span><small>{t.n}</small></button>;
       })}
-      {onDone && <button className="primary done" onClick={onDone}>Show videos</button>}
+      {!shown.length && <p className="dim sm">No tag matches “{f}”.</p>}
     </div>
   );
 }
@@ -768,8 +744,7 @@ function PreviewThumb({ v, children, pan }) {
       onClickCapture={(e) => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); suppress.current = false; } }}
       onContextMenu={(e) => { if (on || suppress.current) e.preventDefault(); }}>
       <img src={thumb(v)} loading="lazy" alt="" onError={(e) => (e.target.style.display = 'none')} />
-      {showing && <div className="spr" style={{ backgroundImage: `url(/api/videos/${v.id}/sprite)`, backgroundSize: '500% 400%',
-        backgroundPosition: `${(frame % 5) * 25}% ${Math.floor(frame / 5) * 33.333}%` }} />}
+      {showing && <div className="spr" style={spriteStyle(v.id, frame)} />}
       {showing && <div className="pbar" style={{ width: `${((frame + 1) / FRAMES) * 100}%` }} />}
       <span className="dur">{fmt(showing ? (v.duration || 0) * ((frame + 0.5) / FRAMES) : v.duration)}</span>
       <Res v={v} />
@@ -781,30 +756,49 @@ function PreviewThumb({ v, children, pan }) {
 
 function RelRow({ v, onOpen }) {
   return (
-    <div className="rel" onClick={() => onOpen(v.id)}>
+    <div className="rel" role="link" tabIndex={0} aria-label={v.title} onKeyDown={(e) => e.key === 'Enter' && onOpen(v.id)} onClick={() => onOpen(v.id)}>
       <PreviewThumb v={v} />
       <div className="relmeta">
         <div className="title">{v.title}</div>
+        {v.performers?.length > 0 && <div className="by">{v.performers.join(', ')}</div>}
         {v.description && <div className="dim sm reldesc">{v.description}</div>}
       </div>
     </div>
   );
 }
 
-function Modal({ title, onClose, children, wide, lock }) {
+// One shell for every dialog: a floating sheet on phones (drag the top down to close it), a centred card on larger screens.
+// Only the front-most one reacts to Esc, and the page behind it doesn't scroll.
+const sheets = [];
+function Modal({ title, onClose, children, wide, lock, foot }) {
+  const box = useRef(null), drag = useRef(null), close = useRef(onClose), me = useRef({});
+  close.current = onClose;
   useEffect(() => {
-    const k = (e) => e.key === 'Escape' && onClose();
+    const id = me.current, back = document.activeElement;
+    sheets.push(id); document.documentElement.classList.add('modal-open');
+    const k = (e) => { if (e.key === 'Escape' && sheets[sheets.length - 1] === id) { e.stopPropagation(); close.current(); } };
     window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [onClose]);
-  return (
-    <div className="modal bottom" onClick={lock ? undefined : onClose}>
-      <div className={wide ? 'pmodal wide' : 'pmodal'} onClick={(e) => e.stopPropagation()}>
-        <div className="phead"><h3>{title}</h3><button className="x" onClick={onClose} aria-label="Close"><Icon name="x" size={20} /></button></div>
+    return () => {
+      window.removeEventListener('keydown', k); sheets.splice(sheets.indexOf(id), 1);
+      if (!sheets.length) document.documentElement.classList.remove('modal-open');
+      if (back && back.isConnected && matchMedia('(hover: hover)').matches) back.focus?.({ preventScroll: true });
+    };
+  }, []);
+  const start = (e) => { if (matchMedia('(max-width: 699px)').matches) drag.current = { y: e.touches[0].clientY, t: Date.now(), d: 0 }; };
+  const move = (e) => { const g = drag.current; if (!g) return; g.d = Math.max(0, e.touches[0].clientY - g.y); box.current.style.transition = 'none'; box.current.style.transform = `translateY(${g.d}px)`; };
+  const end = () => {
+    const g = drag.current; drag.current = null; if (!g || !box.current) return;
+    box.current.style.transition = ''; box.current.style.transform = '';
+    if (g.d > 120 || (g.d > 40 && g.d / (Date.now() - g.t) > 0.6)) close.current();
+  };
+  return createPortal(
+    <div className="modal bottom" onClick={(e) => { e.stopPropagation(); if (!lock && e.target === e.currentTarget) onClose(); }}>
+      <div ref={box} className={wide ? 'pmodal wide' : 'pmodal'} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="phead" onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}><i className="grab" /><h3>{title}</h3><button type="button" className="x" onClick={onClose} aria-label="Close"><Icon name="x" size={20} /></button></div>
         {children}
+        {foot && <div className="mactions sticky">{foot}</div>}
       </div>
-    </div>
-  );
+    </div>, document.body);
 }
 
 function NewPlaylistModal({ onCreate, onClose }) {
@@ -901,10 +895,10 @@ function DuplicateWizard({ onClose, onChanged }) {
                 <input type="checkbox" checked={sel.has(i.id)} onChange={() => toggle(g, i.id)} aria-label={`Delete ${i.filename}`} />
                 <img src={`/thumbs/${i.id}.jpg?v=${i.thumb_at || 0}`} alt="" loading="lazy" />
                 <div className="dupinfo">
-                  <div className="duptitle">{i.title}{i.id === g.keep && <span className="bestchip">Suggested keep</span>}{i.favorite ? <span className="favmark">★</span> : null}</div>
+                  <div className="duptitle">{i.title}{i.id === g.keep && <span className="bestchip">Suggested keep</span>}{i.favorite ? <span className="favmark"><Icon name="heart" size={13} /></span> : null}</div>
                   <div className="dim sm dupfile">{i.filename}</div>
                   <div className="dim sm dupfile">{i.folder}</div>
-                  <div className="dim sm">{[resLabel(i.height), fmt(i.duration), fmtSize(i.size), i.plays ? `watched ${i.plays}×` : '', i.tags ? `${i.tags} tag${i.tags === 1 ? '' : 's'}` : '', i.performers ? `${i.performers} performer${i.performers === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')}</div>
+                  <div className="dim sm">{[resLabel(i.height), fmt(i.duration), fmtSize(i.size), i.plays ? `watched ${i.plays}×` : '', i.tags ? `${i.tags} tag${i.tags === 1 ? '' : 's'}` : '', i.performers ? `${i.performers} performer${i.performers === 1 ? '' : 's'}` : ''].filter(Boolean).join(', ')}</div>
                 </div>
                 <button type="button" className="dupwatch" onClick={(e) => { e.preventDefault(); e.stopPropagation(); setPeek(i); }}>Watch</button>
               </label>
@@ -913,7 +907,7 @@ function DuplicateWizard({ onClose, onChanged }) {
         ))}
       </div>
       <div className="mactions sticky dupfoot">
-        <span className="dim sm grow">{chosen.length ? `${chosen.length} selected · frees ${fmtSize(reclaim)}` : 'Nothing selected'}</span>
+        <span className="dim sm grow">{chosen.length ? `${chosen.length} selected, frees ${fmtSize(reclaim)}` : 'Nothing selected'}</span>
         <button onClick={onClose}>Close</button>
         <button className="rm" disabled={!chosen.length} onClick={() => setConfirm(true)}>Delete selected…</button>
       </div>
@@ -944,15 +938,16 @@ function BulkNamesModal({ kind, picked, known, onClose, onApply }) {
     if (parts.length) setAdd((c) => [...new Set([...c, ...parts])]);
     setText('');
   };
-  const listId = `bulk-${kind}`;
+  const typed = text.split(',').pop().trim().toLowerCase();
+  const sugg = typed ? known.filter((n) => n.toLowerCase().includes(typed) && !add.includes(n)).slice(0, 6) : [];
   return (
-    <Modal title={`${kind === 'tags' ? 'Tags' : 'Performers'} · ${picked.length} video${picked.length === 1 ? '' : 's'}`} onClose={onClose}>
+    <Modal title={`${kind === 'tags' ? 'Tags' : 'Performers'} on ${picked.length} video${picked.length === 1 ? '' : 's'}`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); commit(); }}>
         <label className="flabel">Add {label}s to all</label>
-        <input className="full" list={listId} autoFocus placeholder={kind === 'tags' ? 'e.g. beach, summer' : 'Type a name'} value={text} onChange={(e) => setText(e.target.value)}
+        <input className="full" autoFocus autoComplete="off" autoCapitalize="none" autoCorrect="off" placeholder={kind === 'tags' ? 'e.g. beach, summer' : 'Type a name'} value={text} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (text.trim()) commit(); else if (add.length || drop.length) onApply(kind === 'tags' ? { addTags: add, removeTags: drop } : { addPerformers: add, removePerformers: drop }); } }} />
-        <datalist id={listId}>{known.map((n) => <option key={n} value={n} />)}</datalist>
-        {add.length > 0 && <div className="bchips">{add.map((n) => <button type="button" key={n} className="chip on" onClick={() => setAdd(add.filter((x) => x !== n))}>{n} ✕</button>)}</div>}
+        {sugg.length > 0 && <div className="suggrow">{sugg.map((n) => <button type="button" key={n} className="chip sugg" onMouseDown={(e) => e.preventDefault()} onClick={() => { setAdd((c) => [...new Set([...c, n])]); setText(''); }}>{n}</button>)}</div>}
+        {add.length > 0 && <div className="bchips">{add.map((n) => <button type="button" key={n} className="chip on" onClick={() => setAdd(add.filter((x) => x !== n))}>{n} <Icon name="x" size={14} /></button>)}</div>}
       </form>
       {existing.length > 0 && (
         <>
@@ -988,7 +983,7 @@ function BulkCollectionModal({ count, playlists, onClose, onPick, onCreate }) {
       </div>
       <form className="row" onSubmit={async (e) => { e.preventDefault(); if (!name.trim() || busy) return; setBusy(true); await onCreate(name.trim()); setBusy(false); }}>
         <input className="grow" placeholder="New collection name" value={name} disabled={busy} onChange={(e) => setName(e.target.value)} />
-        <button className={busy ? 'primary busy' : 'primary'} disabled={busy || !name.trim()}>{busy ? <><span className="btnspin" aria-hidden="true" />Creating…</> : <>Create &amp; add</>}</button>
+        <button className={busy ? 'primary busy' : 'primary'} disabled={busy || !name.trim()}>{busy ? <><Spin />Creating…</> : <>Create &amp; add</>}</button>
       </form>
     </Modal>
   );
@@ -998,7 +993,7 @@ function ConfirmModal({ title, text, action, onConfirm, onClose, cancelLabel = '
   return (
     <Modal title={title} onClose={onClose}>
       <p className="dim">{text}</p>
-      <div className="mactions"><button onClick={onClose}>{cancelLabel}</button><button className="rm" onClick={onConfirm}>{action}</button></div>
+      <div className="mactions"><button type="button" onClick={onClose}>{cancelLabel}</button><button type="button" className="rm" onClick={onConfirm}>{action}</button></div>
     </Modal>
   );
 }
@@ -1032,32 +1027,29 @@ function PlaylistModal({ videoId, playlists, onClose, onChange }) {
   };
 
   return (
-    <div className="modal bottom" onClick={onClose}>
-      <div className="pmodal" onClick={(e) => e.stopPropagation()}>
-        <div className="phead"><h3>Add to Collection</h3><button className="x" onClick={onClose} aria-label="Close"><Icon name="x" size={20} /></button></div>
+    <Modal title="Add to Collection" onClose={onClose}>
         <div className="pitems">
           {inIds && list.map((p) => (
             <label key={p.id} className="pitem">
               <input type="checkbox" checked={inIds.includes(p.id)} onChange={() => toggle(p)} />
-              <span>{p.name}</span>
+              <span>{p.name}</span><small className="dim">{p.n}</small>
             </label>
           ))}
           {!list.length && <p className="dim">No collections yet. Create one below.</p>}
         </div>
         <form className="row" onSubmit={create}>
           <input className="grow" placeholder="New collection name" value={name} disabled={creating} onChange={(e) => setName(e.target.value)} />
-          <button className={creating ? 'primary busy' : 'primary'} disabled={creating || !name.trim()} aria-live="polite">{creating ? <><span className="btnspin" aria-hidden="true" />Creating…</> : <>Create &amp; add</>}</button>
+          <button className={creating ? 'primary busy' : 'primary'} disabled={creating || !name.trim()} aria-live="polite">{creating ? <><Spin />Creating…</> : <>Create &amp; add</>}</button>
         </form>
         {cerr && <p className="err">{cerr}</p>}
-        <button className="primary done" onClick={onClose}>Done</button>
-      </div>
-    </div>
+        <div className="mactions"><button type="button" className="primary done" onClick={onClose}>Done</button></div>
+    </Modal>
   );
 }
 
 // Chips for the current values plus a text box. Typing the start of a name that already exists fills in the rest
 // (highlighted, like browser autofill): Enter or Tab keeps it, keep typing or press Backspace to ignore it.
-function TokenField({ label, icon, values, onChange, known, placeholder, lower }) {
+function TokenField({ label, values, onChange, known, placeholder, lower }) {
   const [box, setBox] = useState({ v: '', n: 0 }); // v = what the box shows, n = how much of it was typed (the rest is the suggestion)
   const input = useRef(null);
   const have = values.map((x) => x.toLowerCase());
@@ -1089,9 +1081,9 @@ function TokenField({ label, icon, values, onChange, known, placeholder, lower }
   };
   return (
     <div className="field">
-      <label className="flabel">{icon && <Icon name={icon} size={14} />}{label}</label>
+      <label className="flabel">{label}</label>
       <div className="tokens">
-        {values.map((n) => <button type="button" key={n} className="chip tok" onClick={() => onChange(values.filter((x) => x !== n))} aria-label={`Remove ${n}`}>{n}<span>✕</span></button>)}
+        {values.map((n) => <button type="button" key={n} className="chip tok" onClick={() => onChange(values.filter((x) => x !== n))} aria-label={`Remove ${n}`}>{n}<Icon name="x" size={14} /></button>)}
         <input ref={input} value={box.v} placeholder={values.length ? 'Add another…' : placeholder} maxLength={80}
           autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} enterKeyHint="done"
           onChange={change} onKeyDown={key} onBlur={(e) => { if (e.relatedTarget?.classList?.contains('sugg')) return; if (box.v.trim()) add(box.v); }} />
@@ -1104,6 +1096,7 @@ function TokenField({ label, icon, values, onChange, known, placeholder, lower }
 // One place to edit a video. Nothing is saved until Save; Cancel (or Esc) throws the changes away.
 function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) {
   const [askDel, setAskDel] = useState(false);
+  const [askDrop, setAskDrop] = useState(false);
   const [delBusy, setDelBusy] = useState(false);
   const [delErr, setDelErr] = useState('');
   const ext = (v.filename || '').match(/\.[^.]+$/)?.[0] || '';
@@ -1128,6 +1121,10 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
   const [tstate, setTstate] = useState('idle'); // idle | busy | done | fail: the Set Thumbnail button shows its own progress
   const [tfail, setTfail] = useState('');
   useEffect(() => { api('/tags').then((r) => setKnownTags(r.map((x) => x.name))); api('/performers').then((r) => { setAllPerfs(r); setKnownPerfs(r.map((x) => x.name)); }); }, []);
+
+  const dirty = title !== v.title || fname !== baseName || desc !== (v.description || '') || vrValue !== (v.vr || '') || JSON.stringify(tags) !== JSON.stringify(v.tags) || JSON.stringify(perfs) !== JSON.stringify(v.performers)
+    || Object.keys(photos).length > 0 || scenes.length !== marks.length || scenes.some((s) => s.label !== (marks.find((m) => m.id === s.id)?.label || ''));
+  const leave = () => { if (dirty) setAskDrop(true); else onClose(); }; // Esc, the X or a swipe asks first; Cancel means it
 
   const save = async (e) => {
     e.preventDefault();
@@ -1164,28 +1161,16 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
   };
 
   return (
-    <Modal title="Edit video" onClose={onClose} wide lock>
+    <Modal title="Edit video" onClose={leave} wide lock>
       <form className="editform" onSubmit={save}>
         <div className="field">
           <label className="flabel">Title</label>
           <input className="full" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" />
         </div>
-        <div className="field">
-          <label className="flabel">File name</label>
-          <div className="fnamebox">
-            <input className="full" value={fname} onChange={(e) => setFname(e.target.value)} placeholder="File name" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
-            {ext && <span className="fext">{ext}</span>}
-          </div>
-          {fname.trim() !== baseName && <p className="dim sm fnote">Renames the file on your drive when you save.</p>}
-        </div>
-        <div className="field">
-          <label className="flabel">Description</label>
-          <textarea className="full" rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Optional" />
-        </div>
-        <TokenField label="Performers" icon="user" values={perfs} onChange={setPerfs} known={knownPerfs} placeholder="Who’s in this video?" />
+        <TokenField label="Performers" values={perfs} onChange={setPerfs} known={knownPerfs} placeholder="Who’s in this video?" />
         {perfs.length > 0 && (
           <div className="field photos">
-            <label className="flabel">Performer photo</label>
+            <label className="flabel">Performer photo{perfs.length > 1 ? 's' : ''}</label>
             {perfs.map((n) => {
               const info = allPerfs.find((p) => p.name.toLowerCase() === n.toLowerCase());
               const ph = photos[n];
@@ -1201,7 +1186,7 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
                         const blob = await onFrame();
                         if (!blob) return setPmsg('Start or seek the video first, then try again.');
                         setPmsg(''); setPhotos({ ...photos, [n]: { blob, url: URL.createObjectURL(blob) } });
-                      }}>{ph && ph.url ? '✓ ' : ''}Use current frame as performer photo</button>
+                      }}>{ph && ph.url ? <><Icon name="check" size={15} />Photo picked</> : 'Use current frame'}</button>
                       {has && <button type="button" className="chip" onClick={() => setPhotos({ ...photos, [n]: { reset: true } })}>Reset</button>}
                     </div>
                   </div>
@@ -1212,6 +1197,18 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
           </div>
         )}
         <TokenField label="Tags" values={tags} onChange={setTags} known={knownTags} placeholder="Add a tag…" lower />
+        <div className="field">
+          <label className="flabel">Description</label>
+          <textarea className="full" rows={3} value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="Optional" />
+        </div>
+        <div className="field">
+          <label className="flabel">File name</label>
+          <div className="fnamebox">
+            <input className="full" value={fname} onChange={(e) => setFname(e.target.value)} placeholder="File name" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+            {ext && <span className="fext">{ext}</span>}
+          </div>
+          {fname.trim() !== baseName && <p className="dim sm fnote">Renames the file on your drive when you save.</p>}
+        </div>
         <div className="field">
           <label className="flabel">Video Type</label>
           <div className="vrfield">
@@ -1228,7 +1225,7 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
         </div>
         {scenes.length > 0 && (
           <details className="field scenes">
-            <summary><span className="flabel">Scenes · {scenes.length}</span><span className="sumhint"><span className="whenclosed">Tap to expand</span><span className="whenopen">Tap to collapse</span></span><svg className="chev" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg></summary>
+            <summary><span className="flabel">Scenes <small>{scenes.length}</small></span><span className="sumhint"><span className="whenclosed">Tap to expand</span><span className="whenopen">Tap to collapse</span></span><span className="chev"><Icon name="down" size={20} /></span></summary>
             {scenes.map((m) => (
               <div key={m.id} className="srow">
                 <img src={`/api/marks/${m.id}/thumb?v=${m.v || 0}`} alt="" onError={(e) => (e.target.style.visibility = 'hidden')} />
@@ -1240,9 +1237,10 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
           </details>
         )}
         <div className="field dangerzone">
-          <button type="button" className="rm dangerbtn" onClick={() => setAskDel(true)}>Delete video and file…</button>
+          <button type="button" className="rm dangerbtn" onClick={() => setAskDel(true)}><Icon name="trash" size={18} />Delete video and file…</button>
           {delErr && <p className="err">{delErr}</p>}
         </div>
+        {askDrop && <ConfirmModal title="Discard your changes?" text="You’ve changed this video but haven’t saved." action="Discard" cancelLabel="Keep editing" onClose={() => setAskDrop(false)} onConfirm={() => { setAskDrop(false); onClose(); }} />}
         {askDel && <ConfirmModal title="Delete this video?" text={`This permanently deletes “${v.filename || v.title}” from your drive, along with its tags, notes and history in voomy. It can't be undone and nothing goes to a trash folder.`} action={delBusy ? 'Deleting…' : 'Delete permanently'} cancelLabel="Keep"
           onClose={() => setAskDel(false)}
           onConfirm={async () => {
@@ -1264,7 +1262,7 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
               if (r.ok) setTstate('done');
               else { setTfail(r.msg); setTstate('fail'); setTimeout(() => setTstate('idle'), 2600); }
             }}>
-            {tstate === 'busy' && <><span className="btnspin" aria-hidden="true" />Setting…</>}
+            {tstate === 'busy' && <><Spin />Setting…</>}
             {tstate === 'done' && <><svg className="btncheck" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>Thumbnail set</>}
             {tstate === 'fail' && tfail}
             {tstate === 'idle' && 'Set Thumbnail'}
@@ -1275,6 +1273,17 @@ function EditModal({ v, marks, onClose, onSaved, onThumb, onFrame, onDeleted }) 
         </div>
       </form>
     </Modal>
+  );
+}
+
+// Long descriptions start folded to a few lines; tap to read the rest
+function Desc({ text }) {
+  const [open, setOpen] = useState(false), long = text.length > 170 || text.split('\n').length > 3;
+  return (
+    <div className="descbox">
+      <p className={open || !long ? 'desc' : 'desc cut'}>{text}</p>
+      {long && <button type="button" className="linkish" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show more'}</button>}
+    </div>
   );
 }
 
@@ -1291,19 +1300,16 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
   const el = useRef(null);
   const player = useRef(null);
   const [isFs, setIsFs] = useState(false);
-  const [playing, setPlaying] = useState(false);
   const counted = useRef(null); // id whose viewing has been counted
   const vrCapture = useRef(null); // set by the VR viewer while it is showing
   const [vrFlat, setVrFlat] = useState(false); // user chose to play a VR-marked video normally
   const [meta, setMeta] = useState(false); // video dimensions known; until then the player holds a 16:9 box showing the thumbnail
-  const [chrome, setChrome] = useState(true); // overlay button visible (auto-hides a few seconds after the last touch/mouse move while playing)
-  const chromeT = useRef(null);
 
   const loadV = useCallback(() => api('/videos/' + id).then(setV).catch(onBack), [id]); // eslint-disable-line
   const loadMarks = useCallback(() => api(`/videos/${id}/marks`).then(setMarks), [id]);
   useEffect(() => {
     let alive = true;
-    setV(videoCache.get(id) || null); setRelated(relatedCache.get(id) || null); setMarks([]); setEditOpen(false); setPlOpen(false); setNote(''); setT(0); setPlaying(false); setChrome(true); setMeta(false); setVrFlat(false);
+    setV(videoCache.get(id) || null); setRelated(relatedCache.get(id) || null); setMarks([]); setEditOpen(false); setPlOpen(false); setNote(''); setT(0); setMeta(false); setVrFlat(false);
     window.scrollTo(0, 0);
     loadV(); loadMarks();
     api(`/videos/${id}/related`).then((r) => { if (Array.isArray(r)) { cacheSet(relatedCache, id, r, 200); if (alive) setRelated(r); } else if (alive) setRelated([]); }).catch(() => alive && setRelated([]));
@@ -1332,7 +1338,7 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
   markRef.current = markNow;
   const flash = (txt) => { setHint(txt); clearTimeout(hintT.current); hintT.current = setTimeout(() => setHint(''), 700); };
   const keyRef = useRef();
-  keyRef.current = (e) => { // Space play/pause, ←/→ skip 10s, Esc close, M mark
+  keyRef.current = (e) => { // Space play/pause, ←/→ skip 10s, F full screen, Esc close, M mark
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target, typing = t && (t.tagName === 'TEXTAREA' || t.isContentEditable
       || (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|file|color|image)$/i.test(t.type)));
@@ -1349,13 +1355,14 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
     if ((e.key === ' ' || e.key === 'Spacebar') && t.tagName === 'BUTTON') t.blur(); // Space plays/pauses; it must not also press a focused button
     if (e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault(); e.stopPropagation();
-      if (m.paused) { m.play().catch(() => {}); flash('▶'); } else { m.pause(); flash('❚❚'); }
+      if (m.paused) { m.play().catch(() => {}); flash('play'); } else { m.pause(); flash('pause'); }
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       e.preventDefault(); e.stopPropagation();
       const d = e.key === 'ArrowRight' ? 10 : -10;
       m.currentTime = Math.max(0, Math.min(m.duration || Infinity, m.currentTime + d));
       flash(d > 0 ? '+10s' : '−10s');
     } else if (e.key.toLowerCase() === 'm') markRef.current();
+    else if (e.key.toLowerCase() === 'f') toggleFs();
   };
   // Chrome keeps keyboard focus inside the video's own controls (and on any button you click) and then never sends key
   // presses to the page, or lets Space press that button again. After any pointer interaction, and whenever full screen
@@ -1364,14 +1371,6 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
     const p = player.current, a = document.activeElement;
     if (p && a && a !== p && (a === el.current || p.contains(a))) p.focus({ preventScroll: true });
   }, 0);
-  // Clicks on the native controls send the page no pointer/click events at all, only this focus. A click-driven focus is
-  // handed back right away; keyboard focus (Tab) is left alone so the native controls stay keyboard-accessible.
-  const onVideoFocus = (e) => {
-    let byKeyboard = false;
-    try { byKeyboard = e.currentTarget.matches(':focus-visible'); } catch { /* older browsers: treat as a click */ }
-    if (!byKeyboard) releaseFocus();
-  };
-  const poke = () => { setChrome(true); clearTimeout(chromeT.current); chromeT.current = setTimeout(() => setChrome(false), 2800); };
   const toggleFs = () => {
     const m = el.current, c = player.current;
     if (!m || !c) return;
@@ -1384,7 +1383,7 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
   useEffect(() => {
     const f = () => { setIsFs(!!fsElement()); releaseFocus(); };
     document.addEventListener('fullscreenchange', f); document.addEventListener('webkitfullscreenchange', f);
-    return () => { document.removeEventListener('fullscreenchange', f); document.removeEventListener('webkitfullscreenchange', f); clearTimeout(chromeT.current); };
+    return () => { document.removeEventListener('fullscreenchange', f); document.removeEventListener('webkitfullscreenchange', f); };
   }, []);
   useEffect(() => {
     const k = (e) => keyRef.current(e);
@@ -1411,12 +1410,13 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
 
   return (
     <div className="watch">
-      <div className={(meta ? 'player' : 'player nometa') + (vrOn ? ' isvr' : '')} ref={player} tabIndex={-1} onPointerUp={releaseFocus} onPointerMove={poke} onPointerDown={poke}>
+      <div className="glow" aria-hidden="true"><img src={poster} alt="" onError={(e) => (e.target.style.display = 'none')} /></div>
+      <div className={(meta ? 'player' : 'player nometa') + (vrOn ? ' isvr' : '')} ref={player} tabIndex={-1} onPointerUp={releaseFocus}>
         <button className="back" onClick={onBack} aria-label="Close" title="Close (Esc)"><Icon name="x" size={22} /></button>
-        {hint && <div className="hint">{hint}</div>}
-        <video key={id} ref={el} src={`/api/stream/${id}`} preload="metadata" controls={!vrOn} controlsList="nofullscreen" autoPlay={autoplay} preload="metadata" poster={poster} onLoadedMetadata={() => setMeta(true)} onError={() => setMeta(true)} playsInline onSeeked={releaseFocus} onFocus={onVideoFocus}
-          onTimeUpdate={(e) => setT(e.target.currentTime)} onPlay={() => { setPlaying(true); poke(); const first = counted.current !== id; counted.current = id; api(`/videos/${id}/played${first ? '?count=1' : ''}`, 'POST').then(() => first && loadV()).catch(() => {}); }}
-          onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
+        {hint && <div className="hint" key={hint}>{hint === 'play' || hint === 'pause' ? <Icon name={hint} size={30} /> : hint}</div>}
+        <video key={id} ref={el} src={`/api/stream/${id}`} preload="metadata" autoPlay={autoplay} poster={poster} onLoadedMetadata={() => setMeta(true)} onError={() => setMeta(true)} playsInline onSeeked={releaseFocus} x-webkit-airplay="allow"
+          onTimeUpdate={(e) => setT(e.target.currentTime)} onPlay={() => { const first = counted.current !== id; counted.current = id; api(`/videos/${id}/played${first ? '?count=1' : ''}`, 'POST').then(() => first && loadV()).catch(() => {}); }} />
+        {!vrOn && <Controls key={'c' + id} id={id} video={el} box={player} length={dur} marks={marks} isFs={isFs} onFs={toggleFs} onMark={markNow} onFlash={flash} />}
         {vrOn && el.current && (
           <Suspense fallback={<div className="vrload">Loading VR viewer…</div>}>
             <VrStage key={id} captureRef={vrCapture} video={el.current} vr={v.vr} title={v.title}
@@ -1424,9 +1424,7 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
               onFlat={() => setVrFlat(true)} />
           </Suspense>
         )}
-        <button className={!playing || chrome ? 'fsbtn' : 'fsbtn off'} onClick={toggleFs} aria-label={isFs ? 'Exit full screen' : 'Full screen'} title={isFs ? 'Exit full screen' : 'Full screen'}>
-          <Icon name={isFs ? 'compress' : 'expand'} size={22} />
-        </button>
+        {vrOn && <button className="fsbtn vrfs" onClick={toggleFs} aria-label={isFs ? 'Exit full screen' : 'Full screen'} title={isFs ? 'Exit full screen' : 'Full screen'}><Icon name={isFs ? 'compress' : 'expand'} size={22} /></button>}
       </div>
 
       {!v && (
@@ -1451,14 +1449,12 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
           {v.last_played > 0 && <span>Last watched {fmtWhen(v.last_played)}</span>}
         </div>
         <div className="acts">
-          <button className={'act' + (v.favorite ? ' on' : '')} onClick={() => act('/videos/' + id, 'PATCH', { favorite: !v.favorite })}>
-            <Icon name="heart" size={18} />{v.favorite ? 'Favorited' : 'Favorite'}
-          </button>
-          <button className="act" onClick={markNow}><Icon name="bookmark" size={18} />Mark moment</button>
-          <button className="act" onClick={() => setPlOpen(true)}><Icon name="list" size={18} />Add to Collection</button>
-          <button className="act" onClick={() => setEditOpen(true)}><Icon name="edit" size={18} />Edit</button>
+          <button className={'act' + (v.favorite ? ' on' : '')} aria-pressed={!!v.favorite} onClick={() => act('/videos/' + id, 'PATCH', { favorite: !v.favorite })}><Icon name="heart" size={21} /><span>{v.favorite ? 'Favorited' : 'Favorite'}</span></button>
+          <button className="act" onClick={markNow}><Icon name="bookmark" size={21} /><span>Mark moment</span></button>
+          <button className="act" onClick={() => setPlOpen(true)}><Icon name="stack" size={21} /><span><span className="long">Add to </span>Collection</span></button>
+          <button className="act" onClick={() => setEditOpen(true)}><Icon name="edit" size={21} /><span>Edit</span></button>
         </div>
-        {note && <p className="dim sm note">{note}</p>}
+        {note && <p className="note" role="status"><Icon name="check" size={16} />{note}</p>}
 
         {v.performers.length > 0 && (
           <div className="chips wrap perfrow">
@@ -1470,9 +1466,9 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
           {v.tags.map((tg) => <button key={tg} className="chip" onClick={() => onTag(tg)}>{tg}</button>)}
           {!v.tags.length && <span className="dim">No tags yet</span>}
         </div>
-        {v.description && <p className="desc">{v.description}</p>}
+        {v.description && <Desc key={id} text={v.description} />}
 
-        <div className="sec">Scenes{marks.length > 0 && <span> · {marks.length}</span>}</div>
+        <h2 className="sec">Scenes{marks.length > 0 && <small>{marks.length}</small>}</h2>
         {marks.length ? (
           <>
             <div className="strip">
@@ -1487,12 +1483,12 @@ function Watch({ id, playlists, autoplay, onBack, onOpen, onTag, onPerformer, on
               ))}
             </div>
           </>
-        ) : <p className="dim sm">Tap “Mark moment” while watching (or press M) to save a spot here.</p>}
+        ) : <p className="dim sm">Tap “Mark moment” while watching to save a spot you can jump back to.</p>}
       </div>
 
       <div className="wside">
-        {related === null && <><div className="sec">More like this</div><div className="rels">{Array.from({ length: 5 }, (_, i) => <div key={i} className="relskel"><div className="skel" /><div className="skeltext"><i /><i /></div></div>)}</div></>}
-        {related && related.length > 0 && <><div className="sec">More like this</div><div className="rels">{related.map((r) => <RelRow key={r.id} v={r} onOpen={onOpen} />)}</div></>}
+        {related === null && <><h2 className="sec">More like this</h2><div className="rels">{Array.from({ length: 5 }, (_, i) => <div key={i} className="relskel"><div className="skel" /><div className="skeltext"><i /><i /></div></div>)}</div></>}
+        {related && related.length > 0 && <><h2 className="sec">More like this</h2><div className="rels">{related.map((r) => <RelRow key={r.id} v={r} onOpen={onOpen} />)}</div></>}
       </div>
 
       </>}
@@ -1535,11 +1531,11 @@ function OfflineStatus() {
   );
 }
 
-// "iPhone · Safari" from a user-agent string
+// "iPhone, Safari" from a user-agent string
 const deviceName = (ua = '') => {
   const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Unknown device';
   const br = /Edg\//.test(ua) ? 'Edge' : /(Chrome|CriOS)\//.test(ua) ? 'Chrome' : /(Firefox|FxiOS)\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : /curl|node|python/i.test(ua) ? 'Script' : '';
-  return br ? `${os} · ${br}` : os;
+  return br ? `${os}, ${br}` : os;
 };
 const ACT = {
   login: (r) => r.ok ? `Signed in with ${r.detail === 'passkey' ? 'Face ID / Touch ID' : 'password'}` : `Failed sign-in (${r.detail === 'passkey' ? 'Face ID / Touch ID' : 'wrong password'})`,
@@ -1600,7 +1596,7 @@ function ActivityStats() {
           <div><div className="big">{fmtHours(s.lib.secs)}</div><div className="dim sm">of footage</div></div>
           <div><div className="big">{s.added.week}</div><div className="dim sm">added this week</div></div>
         </div>
-        <p className="dim sm">Added: {s.added.day} in the last 24 hours · {s.added.week} in 7 days · {s.added.month} in 30 days{s.missing ? ` · ${s.missing} missing from disk` : ''}{s.scanning?.running ? ' · scanning now…' : ''}</p>
+        <p className="dim sm">{s.added.day} added in the last 24 hours, {s.added.month} in 30 days.{s.missing ? ` ${s.missing} missing from disk.` : ''}{s.scanning?.running ? ' Scanning now…' : ''}</p>
         <div className="bars" aria-label="Videos imported per day, last 14 days">
           {s.perDay.map((d) => (
             <div key={d.ts} className="barcol" title={`${new Date(d.ts).toLocaleDateString()}: ${d.n} imported`}>
@@ -1621,7 +1617,7 @@ function ActivityStats() {
               <span className="evdot" aria-hidden="true">{r.error ? '!' : '✓'}</span>
               <div className="evbody">
                 <div className="evtitle">{SCAN_WHY[r.trigger] || 'Scan'}: {r.added ? `${r.added} imported` : 'nothing new'}</div>
-                <div className="dim sm" title={new Date(r.started).toLocaleString()}>{fmtWhen(r.started)} · took {Math.max(1, Math.round((r.finished - r.started) / 1000))}s · {r.found} files{r.repaired ? ` · ${r.repaired} repaired` : ''}{r.gone ? ` · ${r.gone} missing` : ''}</div>
+                <div className="dim sm" title={new Date(r.started).toLocaleString()}>{fmtWhen(r.started)}, {r.found} files in {Math.max(1, Math.round((r.finished - r.started) / 1000))}s{r.repaired ? `, ${r.repaired} repaired` : ''}{r.gone ? `, ${r.gone} missing` : ''}</div>
                 {r.error && <div className="dim sm">{r.error}</div>}
               </div>
             </li>
@@ -1659,7 +1655,7 @@ function Activity() {
           <div><div className="big">{d.failed24h}</div><div className="dim sm">failed attempts, last 24 hours</div></div>
           <div>
             <div className="big sm2">{d.lastLogin ? fmtWhen(d.lastLogin.ts) : '—'}</div>
-            <div className="dim sm">previous sign-in{d.lastLogin ? ` · ${deviceName(d.lastLogin.ua)}` : ''}</div>
+            <div className="dim sm">previous sign-in{d.lastLogin ? `, ${deviceName(d.lastLogin.ua)}` : ''}</div>
           </div>
         </div>
       </section>
@@ -1673,7 +1669,7 @@ function Activity() {
               <div className="evbody">
                 <div className="evtitle">{(ACT[r.event] || (() => r.event))(r)}{mine(r) && <span className="evyou">this device</span>}</div>
                 <div className="dim sm" title={new Date(r.ts).toLocaleString()}>{fmtWhen(r.ts)}</div>
-                <div className="dim sm">{deviceName(r.ua)} · {where(r)}</div>
+                <div className="dim sm">{deviceName(r.ua)} from {where(r)}</div>
               </div>
             </li>
           ))}
@@ -1700,7 +1696,7 @@ function VrStatus() {
       <p className="dim">Mark a video as VR in <b>Edit</b> and it opens in the VR viewer: drag to look around, choose 180°, 360° or flat and mono or 3D with the <b>VR format</b> button.</p>
       <p className={s === 'yes' ? 'vrok' : 'dim'}>
         {s === 'checking' && 'Checking this device…'}
-        {s === 'yes' && '✓ This device can play VR in a headset. Open a VR video and press Enter VR.'}
+        {s === 'yes' && '✓ This device can play VR in a headset. Open a VR video and tap Launch headset.'}
         {s === 'none' && 'This device can’t start headset VR. You can still look around by dragging.'}
         {s === 'insecure' && 'Headset VR needs an https address (browsers only allow it on secure pages). Dragging to look around works here. See “HTTPS” in the README to set up https, then open voomy from the headset’s browser.'}
       </p>
@@ -1732,7 +1728,7 @@ function Biometric() {
   return (
     <section className="panel">
       <h2>Face ID / Touch ID</h2>
-      {!ok ? <p className="dim">Needs a secure (https) address. See the “Offline start” note in Playback for how to set one up.</p> : (
+      {!ok ? <p className="dim">Needs a secure (https) address. See the “Offline start” note in Preferences for how to set one up.</p> : (
         <>
           <p className="dim">{on ? 'This device can sign in with Face ID / Touch ID instead of typing the password.' : 'Sign in on this device with Face ID / Touch ID instead of typing the password.'}</p>
           {on ? <button onClick={turnOff} disabled={busy}>Turn off for this device</button> : <button className="primary" onClick={turnOn} disabled={busy}>Turn on for this device</button>}
@@ -1746,6 +1742,7 @@ function Biometric() {
 function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged, onLogout }) {
   const [tab, setTab] = useState(startTab || 'library');
   const [dirs, setDirs] = useState([]);
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'velvet');
   const [dupOpen, setDupOpen] = useState(false);
   const [dupMsg, setDupMsg] = useState('');
   const [dir, setDir] = useState('');
@@ -1778,8 +1775,9 @@ function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged,
 
   return (
     <div className="settings">
+      <div className="toolbar"><h2 className="heading">Settings</h2><button className="chip setout" onClick={onLogout}><Icon name="logout" size={16} />Log out</button></div>
       <div className="tabs">
-        {[['library', 'Library'], ['playback', 'Playback'], ['account', 'Account'], ['activity', 'Activity']].map(([k, label]) => (
+        {[['library', 'Library'], ['playback', 'Preferences'], ['account', 'Account'], ['activity', 'Activity']].map(([k, label]) => (
           <button key={k} className={tab === k ? 'tab on' : 'tab'} onClick={() => setTab(k)}>{label}</button>
         ))}
       </div>
@@ -1795,7 +1793,7 @@ function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged,
             </ul>
             <form className="row" onSubmit={addDir}>
               <input className="grow" placeholder="/Users/me/Movies or /mnt/videos" value={dir} onChange={(e) => setDir(e.target.value)} />
-              <button className="primary">Add &amp; scan</button>
+              <button disabled={!dir.trim()}>Add &amp; scan</button>
             </form>
             {msg && <p className="err">{msg}</p>}
           </section>
@@ -1809,7 +1807,7 @@ function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged,
           <section className="panel">
             <h2>Duplicates</h2>
             <p className="dim">Look for copies of the same video by comparing titles, lengths, sizes and file contents, then choose which copies to delete from your drive.</p>
-            <button className="primary" onClick={() => setDupOpen(true)}>Find duplicates</button>
+            <button onClick={() => setDupOpen(true)}>Find duplicates</button>
             <div className="panelfoot"><button className="linkish" onClick={async () => { await api('/duplicates/dismissed', 'DELETE'); setDupMsg('Done. They will show up in the next search.'); }}>Show groups I marked “not duplicates”</button>{dupMsg && <span className="dim sm"> {dupMsg}</span>}</div>
           </section>
           <RepairPanel />
@@ -1823,6 +1821,13 @@ function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged,
 
       {tab === 'playback' && (
         <>
+        <section className="panel">
+          <h2>Appearance</h2>
+          <div className="themes" role="radiogroup" aria-label="Colour theme">
+            {THEMES.map(([k, label]) => <button key={k} type="button" role="radio" aria-checked={theme === k} data-theme={k} className={theme === k ? 'themebtn on' : 'themebtn'} onClick={() => { applyTheme(k); setTheme(k); }}><i /><span>{label}</span>{theme === k && <Icon name="check" size={18} />}</button>)}
+          </div>
+          <p className="dim">Saved on this device.</p>
+        </section>
         <section className="panel">
           <h2>Playback</h2>
           <label className="toggle">
@@ -1841,7 +1846,7 @@ function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged,
         <section className="panel">
           <h2>Keyboard shortcuts</h2>
           <p className="dim">On a video page.</p>
-          {[['Space', 'Play / pause'], ['←  →', 'Back / forward 10 seconds'], ['M', 'Mark this moment'], ['Esc', 'Close the video']].map(([k, d]) => (
+          {[['Space', 'Play / pause'], ['←  →', 'Back / forward 10 seconds'], ['F', 'Full screen'], ['M', 'Mark this moment'], ['Esc', 'Close the video']].map(([k, d]) => (
             <div className="krow" key={k}><kbd>{k}</kbd><span>{d}</span></div>
           ))}
         </section>
@@ -1864,10 +1869,6 @@ function Settings({ startTab, autoplay, onAutoplay, scan, onScan, onDirsChanged,
             {pwMsg && <p className={pwMsg === 'Password updated' ? 'dim' : 'err'}>{pwMsg}</p>}
           </section>
           <Biometric />
-          <section className="panel">
-            <h2>Session</h2>
-            <button onClick={onLogout}>Log out</button>
-          </section>
         </>
       )}
     </div>
@@ -1957,7 +1958,7 @@ function Gate({ setup, onDone }) {
       {bio && <p className="dim sm or">or use your password</p>}
       <PwInput autoFocus={!bio} placeholder="Password" autoComplete={setup ? 'new-password' : 'current-password'} value={pw} onChange={(e) => setPw(e.target.value)} enterKeyHint="go" />
       {setup && <PwInput placeholder="Repeat password (8+ characters)" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />}
-      <button className={wait ? 'primary busy' : 'primary'} disabled={!!wait} aria-live="polite">{wait ? <><span className="btnspin" aria-hidden="true" />{setup ? 'Creating…' : 'Signing in…'}</> : setup ? 'Create password' : 'Sign in'}</button>
+      <button className={wait ? 'primary busy' : 'primary'} disabled={!!wait} aria-live="polite">{wait ? <><Spin />{setup ? 'Creating…' : 'Signing in…'}</> : setup ? 'Create password' : 'Sign in'}</button>
       {wait === 2 && <p className="dim sm">Waiting for the server. If your drive was asleep this can take a few seconds.</p>}
       {err && <p className="err">{err}</p>}
     </form>
@@ -1985,7 +1986,7 @@ function Offline({ onRetry, busy }) {
     <div className="offwrap" role="alert">
       <div className="brand big"><Logo size={44} /><span>voomy</span></div>
       <div className="offcard">
-        <div className="officon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><path d="M12 20h.01"/><path d="m3 3 18 18" stroke="#ff4d8d"/></svg></div>
+        <div className="officon"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><path d="M12 20h.01"/><path d="m3 3 18 18" stroke="var(--fav)"/></svg></div>
         <h2>{off ? "You're offline" : "Can't reach your voomy server"}</h2>
         <p className="dim">{off ? 'This device has no connection right now, so your library can’t load.' : 'voomy couldn’t connect, so your library isn’t available right now.'}</p>
         <ul className="offlist">
@@ -1994,7 +1995,7 @@ function Offline({ onRetry, busy }) {
             : <><li>Is the computer that runs voomy on and awake?</li><li>Are you on the same Wi-Fi, or connected to your VPN or Tailscale?</li></>}
         </ul>
         <button className="primary" onClick={onRetry} disabled={busy}>{busy ? 'Trying…' : 'Try again'}</button>
-        <p className="dim sm offmeta">Trying {location.host} · retries automatically{last ? <><br />Last connected {last}</> : null}</p>
+        <p className="dim sm offmeta">Trying {location.host}, retrying automatically{last ? <><br />Last connected {last}</> : null}</p>
       </div>
     </div>
   );
@@ -2014,7 +2015,7 @@ function NetBanner({ onRetry }) {
 function Connecting() {
   const [show, setShow] = useState(false);
   useEffect(() => { const t = setTimeout(() => setShow(true), 1200); return () => clearTimeout(t); }, []);
-  return show ? <div className="connecting" role="status"><span className="btnspin" aria-hidden="true" />Connecting to voomy…</div> : null;
+  return show ? <div className="connecting" role="status"><Spin />Connecting to voomy…</div> : null;
 }
 
 // On phones the on-screen keyboard covers the bottom of the page without resizing it, so a field in a sheet can end up hidden.

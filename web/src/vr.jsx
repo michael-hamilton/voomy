@@ -1,6 +1,7 @@
 // VR / 180 / 360 / 3D video viewer. Works in a normal browser window (drag to look around) and in a headset through WebXR
 // (Meta Quest Browser etc.; WebXR needs an https address). Loaded on demand, so normal videos never pay for it.
 import { useEffect, useRef, useState } from 'react';
+import { Icon } from './ui.jsx';
 import * as THREE from 'three';
 import { parseVr, joinVr, PROJ_LABEL, LAYOUT_LABEL } from './vrformat.js';
 
@@ -244,7 +245,7 @@ export default function VrStage({ video, vr, title, onFormat, onFlat, captureRef
           <span className="vrtime">{mmss(dur)}</span>
         </div>
         <div className="vrctl">
-          <button type="button" className="vrbtn" onClick={() => (video.paused ? video.play() : video.pause())} aria-label={paused ? 'Play' : 'Pause'}>{paused ? '▶' : '❚❚'}</button>
+          <button type="button" className="vrbtn ic" onClick={() => (video.paused ? video.play() : video.pause())} aria-label={paused ? 'Play' : 'Pause'}><Icon name={paused ? 'play' : 'pause'} size={20} /></button>
           <button type="button" className={open ? 'vrbtn on' : 'vrbtn'} onClick={() => setOpen(!open)} aria-expanded={open}>VR format</button>
           <button type="button" className="vrbtn go" onClick={enterVr} disabled={xr !== 'yes'}>Launch headset</button>
         </div>
