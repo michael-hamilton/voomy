@@ -90,9 +90,10 @@ All password boxes have an eye button to show or hide what you type.
 
 Closing a video returns you to the tab, performer, tag, search and page you were on, even if the phone reloaded the app while the video was open.
 
-## Phone menu
+## Phone layout
 
-The ☰ button on a phone holds the collapsible **Tags** list (closed until you open it) and **Log out**. Performer and collection pages open with a large photo/icon, the name and video count, with Back and the sort menu underneath.
+Performer and collection pages open with a large photo/icon, the name and video count, with Back and the sort menu underneath.
+Log out is at the top of Settings.
 
 ## Watch statistics
 
